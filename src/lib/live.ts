@@ -29,6 +29,14 @@ export type LabResultRow = {
   report_path: string | null; issued_at: string;
   patients?: { full_name: string } | null;
   lab_requests?: { test_name: string } | null;
+  labs?: { name: string } | null;
+};
+export type ConsentDoctorRow = {
+  id: string; granted_at: string; revoked_at: string | null;
+  doctors?: {
+    id: string; full_name: string;
+    clinics?: { name: string } | null;
+  } | null;
 };
 export type ShareRow = {
   id: string; patient_id: string; token: string;
@@ -90,7 +98,9 @@ export async function patientTimeline(patientId: string) {
       .order('created_at', { ascending: false }),
     db().from('prescriptions').select('*').eq('patient_id', patientId)
       .order('created_at', { ascending: false }),
-    db().from('lab_results').select('*').eq('patient_id', patientId)
+    db().from('lab_results')
+      .select('*, patients(full_name), lab_requests(test_name), labs(name)')
+      .eq('patient_id', patientId)
       .order('issued_at', { ascending: false }),
   ]);
   return {
@@ -98,6 +108,15 @@ export async function patientTimeline(patientId: string) {
     prescriptions: unwrap(prescriptions.data as PrescriptionRow[] | null, prescriptions.error) ?? [],
     results: unwrap(results.data as LabResultRow[] | null, results.error) ?? [],
   };
+}
+export async function doctorResults(): Promise<LabResultRow[]> {
+  // RLS: lab_result_doctor_consent returns only results for patients with
+  // active consent for this doctor. Joins may be null where a related row is
+  // outside this doctor's policies; UI falls back to generic labels.
+  const { data, error } = await db().from('lab_results')
+    .select('*, patients(full_name), lab_requests(test_name), labs(name)')
+    .order('issued_at', { ascending: false });
+  return unwrap(data as LabResultRow[] | null, error) ?? [];
 }
 export async function resolveLabId(): Promise<string> {
   const { data } = await db().from('labs').select('id').eq('id', SAMPLE_LAB_ID).maybeSingle();
@@ -151,7 +170,7 @@ export async function labDeliveredResults(): Promise<LabResultRow[]> {
   // RLS: only results issued by this lab. Patient/test joins may be null if
   // a policy is missing; the UI falls back to ids/labels rather than hiding rows.
   const { data, error } = await db().from('lab_results')
-    .select('*, patients(full_name), lab_requests(test_name)')
+    .select('*, patients(full_name), lab_requests(test_name), labs(name)')
     .order('issued_at', { ascending: false });
   return unwrap(data as LabResultRow[] | null, error) ?? [];
 }
@@ -206,6 +225,15 @@ export function subscribeRecordLive(
 }
 
 // ---- Patient ----
+export async function myDoctors(patientId: string): Promise<ConsentDoctorRow[]> {
+  // RLS: consent_patient lets the patient read their own consents;
+  // doctors_read / clinics_read allow authenticated reads of name + clinic.
+  const { data, error } = await db().from('consents')
+    .select('id, granted_at, revoked_at, doctors(id, full_name, clinics(name))')
+    .eq('patient_id', patientId).is('revoked_at', null)
+    .order('granted_at', { ascending: false });
+  return unwrap(data as ConsentDoctorRow[] | null, error) ?? [];
+}
 export async function createShare(patientId: string, hours: number): Promise<ShareRow> {
   const expires = new Date(Date.now() + hours * 3600_000).toISOString();
   const { data, error } = await db().from('shares')

@@ -6,6 +6,7 @@ import { supabase, supabaseConfigured, signIn } from './lib/supabase';
 import { canSendToLab, signVisit, sendLabRequest } from './lib/rules.js';
 import {
   fetchProfile, myDoctorRowId, myPatientRow, doctorPatients, patientTimeline,
+  doctorResults, myDoctors,
   signAndSendVisit, labRequests, labDeliveredResults, deliverResult,
   subscribeLabRequestsLive, subscribeRecordLive,
   createShare, revokeShare, myShares, myAccessLog, readable,
@@ -78,9 +79,9 @@ export default function App() {
         </div></header>
       <main className="max-w-5xl mx-auto p-5 space-y-5">
         <p className="text-sm text-sky2-200 rounded-xl border border-sky2-400/25 px-4 py-2">
-          {(liveRole ?? role) === 'doctor' && 'Next step: choose a patient, record the visit with consent, edit the draft, then sign & send.'}
-          {(liveRole ?? role) === 'lab' && 'Next step: open a pending request, enter the result, and deliver it to the patient record.'}
-          {(liveRole ?? role) === 'patient' && 'Your signed visits and lab results appear in the timeline. You control sharing below.'}
+          {(liveRole ?? role) === 'doctor' && 'Sections: My Patients, Patient Record, Results in one place, and New Visit for the selected patient.'}
+          {(liveRole ?? role) === 'lab' && 'Sections: Pending Requests to deliver, Delivered Results in one place, and Patients at this lab.'}
+          {(liveRole ?? role) === 'patient' && 'Sections: My Record, My Results, My Prescriptions, My Doctors, and Sharing — you control who sees your record.'}
           {(liveRole ?? role) === 'admin' && 'Admin account. Access for every role stays enforced by Row Level Security.'}
         </p>
         {profile && liveRole === 'doctor' && <LiveDoctor profile={profile} say={say} />}
@@ -142,7 +143,50 @@ function AddPatientButton({ say }: { say: (m: string) => void }) {
     + Add patient <span className="text-xs">· Coming soon</span></button>;
 }
 
+type SectionDef = { id: string; label: string; badge?: number };
+/** Section tabs: horizontal scroll row on mobile, sidebar column on md+. */
+function SectionLayout({ label, sections, active, onSelect, children }: {
+  label: string; sections: SectionDef[]; active: string;
+  onSelect: (id: string) => void; children: React.ReactNode;
+}) {
+  return <div className="flex flex-col md:flex-row gap-5 items-start">
+    <nav aria-label={label}
+      className="flex md:flex-col gap-2 w-full md:w-52 shrink-0 overflow-x-auto pb-1 md:pb-0 md:sticky md:top-24">
+      {sections.map(sec => {
+        const selected = sec.id === active;
+        return <button key={sec.id} type="button" onClick={() => onSelect(sec.id)}
+          aria-current={selected ? 'page' : undefined}
+          className={`whitespace-nowrap md:whitespace-normal text-left rounded-xl px-4 py-2.5 border font-medium transition ${selected
+            ? 'bg-sky2-400 text-navy-900 border-sky2-400'
+            : 'border-sky2-400/30 text-sky2-200 hover:bg-navy-700'}`}>
+          {sec.label}
+          {sec.badge !== undefined && <span className={`ml-2 text-xs font-semibold rounded-full px-2 py-0.5 ${selected
+            ? 'bg-navy-900 text-sky2-300' : 'bg-navy-700 text-baby'}`}>{sec.badge}</span>}
+        </button>;
+      })}
+    </nav>
+    <div className="flex-1 min-w-0 w-full space-y-5">{children}</div>
+  </div>;
+}
+function ResultCard({ result, patientName }: { result: LabResultRow; patientName?: string }) {
+  return <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40 space-y-1">
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <b>{result.lab_requests?.test_name ?? 'Lab result'}</b>
+      <span className="text-2xl font-bold text-sky2-300">{result.value}{result.unit ?? ''}</span>
+    </div>
+    <p className="text-sm text-sky2-200">
+      {patientName ?? result.patients?.full_name ?? 'Patient (sample data)'}
+      {' · issued '}{when(result.issued_at)}
+      {result.labs?.name ? ` · ${result.labs.name}` : ' · lab'}
+    </p>
+    {result.reference_range && <p className="text-sm">Reference: {result.reference_range}</p>}
+    {result.report_path && <p className="text-xs text-baby">Report: {result.report_path}</p>}
+    <p className="text-xs text-baby">sample data · in patient record</p>
+  </div>;
+}
+
 function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => void; say: (m: string) => void }) {
+  const [section, setSection] = useState('patients');
   const [recording, setRecording] = useState(false); const [secs, setSecs] = useState(0);
   const [newMed, setNewMed] = useState<Med>({ name: '', dose: '', frequency: '' });
   const stream = useRef<MediaStream | null>(null);
@@ -168,11 +212,40 @@ function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => 
   };
   return (<>
     <h2 className="text-2xl font-bold">Doctor dashboard</h2>
-    <div className="card"><div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+    <SectionLayout label="Doctor sections" active={section} onSelect={setSection} sections={[
+      { id: 'patients', label: 'My Patients' },
+      { id: 'record', label: 'Patient Record' },
+      { id: 'results', label: 'Results', badge: s.result ? 1 : 0 },
+      { id: 'visit', label: 'New Visit' },
+    ]}>
+    {section === 'patients' && <div className="card space-y-3"><div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">My patients (with active consent)</h3><AddPatientButton say={say} /></div>
       <p className="rounded-xl px-3 py-2 bg-navy-700 ring-2 ring-sky2-400">Sara Sample{' '}
-        <span className="text-xs text-baby">sample data · Selected</span></p></div>
-    <div className="card space-y-3"><h3 className="font-semibold">Visit — Sara Sample</h3>
+        <span className="text-xs text-baby">sample data · ✓ Selected · active consent</span></p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn-ghost text-sm" onClick={() => setSection('record')}>View record</button>
+        <button type="button" className="btn text-sm" onClick={() => setSection('visit')}>New visit</button>
+      </div></div>}
+    {section === 'record' && <div className="card space-y-2">
+      <h3 className="font-semibold">Patient record — Sara Sample</h3>
+      {s.visit.status === 'signed'
+        ? <p className="text-sm">✓ Visit note &amp; prescription signed by the doctor</p>
+        : <p className="text-sm text-sky2-200">No signed visits yet. Start one in New Visit.</p>}
+      {s.result && <p className="text-sm">✓ HbA1c <b className="text-sky2-300">{s.result.value}%</b>,
+        issued by the lab (reference below 5.7%)</p>}
+    </div>}
+    {section === 'results' && <div className="card space-y-3">
+      <h3 className="font-semibold">Results — all my patients</h3>
+      {s.result
+        ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <b>HbA1c</b><span className="text-2xl font-bold text-sky2-300">{s.result.value}%</span></div>
+            <p className="text-sm text-sky2-200">Sara Sample · issued {when(s.result.issuedAt)} · Sample Lab</p>
+            <p className="text-sm">Reference: below 5.7%</p>
+            <p className="text-xs text-baby">sample data · in patient record</p></div>
+        : <p className="text-sm text-sky2-200">No results yet. Delivered lab results for your patients appear here in one place.</p>}
+    </div>}
+    {section === 'visit' && <div className="card space-y-3"><h3 className="font-semibold">New visit — Sara Sample</h3>
       <label className="flex gap-2 items-center"><input type="checkbox" checked={s.consent}
         onChange={e => setS(p => ({ ...p, consent: e.target.checked }))} /> Patient consents to recording and record access</label>
       {!recording
@@ -199,7 +272,8 @@ function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => 
         <button className="btn" onClick={sign} disabled={s.visit.status === 'signed'}>
           {s.visit.status === 'signed' ? `Signed ${s.visit.signedAt?.slice(11, 16)} — sent to lab` : 'Sign & send'}</button>
         {!canSendToLab(s.visit) && <p className="text-xs text-baby">Unsigned drafts are never sent.</p>}</>}
-    </div></>);
+    </div>}
+    </SectionLayout></>);
 }
 
 function SignaturePad() {
@@ -214,27 +288,66 @@ function SignaturePad() {
 }
 
 function Lab({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => void; say: (m: string) => void }) {
+  const [section, setSection] = useState('pending');
   const [value, setValue] = useState('8.1'); const [file, setFile] = useState('');
-  if (!s.request) return <><h2 className="text-2xl font-bold">Lab queue</h2>
-    <div className="card">No requests yet. Signed requests sent to this lab appear here live (Supabase Realtime when configured).</div></>;
   const request = s.request;
-  return (<><h2 className="text-2xl font-bold">Lab queue</h2>
-    <div className="card space-y-3"><p><b>{s.request.test}</b> for Sara Sample <span className="text-xs text-baby">sample data · status {s.request.status}</span></p>
-      <label className="block text-sm">Result value (%)<input className="input mt-1" value={value} onChange={e => setValue(e.target.value)} /></label>
-      <p className="text-sm text-sky2-200">Reference: below 5.7%</p>
-      <label className="block text-sm">Report file (optional)<input type="file" className="block mt-1 text-sm" onChange={e => setFile(e.target.files?.[0]?.name ?? '')} /></label>
-      {file && <p className="text-sm">Report: {file}</p>}
-      <button className="btn" disabled={!!s.result} onClick={() => {
-        setS(p => ({ ...p, result: { value, issuedAt: new Date().toISOString() },
-          request: p.request ? { ...p.request, status: 'delivered' } : p.request }));
-        say(`Delivered ${request.test} ${value}% to Sara Sample — now visible in the patient record.`); }}>
-        {s.result ? 'Delivered' : 'Upload & deliver result'}</button>
-      {s.result && <p className="text-sm rounded-xl px-3 py-2 bg-navy-700 ring-1 ring-emerald-300/50">
-        ✓ Delivered: {request.test} <b>{s.result.value}%</b> for Sara Sample — visible in the patient record.</p>}
-    </div></>);
+  const pending = request && !s.result ? 1 : 0;
+  return (<><h2 className="text-2xl font-bold">Lab</h2>
+    <SectionLayout label="Lab sections" active={section} onSelect={setSection} sections={[
+      { id: 'pending', label: 'Pending Requests', badge: pending },
+      { id: 'delivered', label: 'Delivered Results', badge: s.result ? 1 : 0 },
+      { id: 'patients', label: 'Patients', badge: request ? 1 : 0 },
+    ]}>
+    {section === 'pending' && (!request
+      ? <div className="card">No pending requests. Signed requests sent to this lab appear here live.</div>
+      : s.result
+        ? <div className="card space-y-2"><p className="text-sm">No pending requests.</p>
+            <button type="button" className="btn-ghost text-sm" onClick={() => setSection('delivered')}>
+              View delivered results</button></div>
+        : <div className="card space-y-3">
+            <h3 className="font-semibold">Deliver result — {request.test} for Sara Sample</h3>
+            <p className="text-xs text-baby">sample data · status {request.status}</p>
+            <label className="block text-sm">Result value (%)<input className="input mt-1" inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} /></label>
+            <p className="text-sm text-sky2-200">Reference: below 5.7%</p>
+            <label className="block text-sm">Report file (optional)<input type="file" className="block mt-1 text-sm" onChange={e => setFile(e.target.files?.[0]?.name ?? '')} /></label>
+            {file && <p className="text-sm">Report: {file}</p>}
+            <button className="btn" onClick={() => {
+              if (!value.trim() || Number.isNaN(Number(value))) { say('Enter the result as a number, for example 8.1.'); return; }
+              setS(p => ({ ...p, result: { value: value.trim(), issuedAt: new Date().toISOString() },
+                request: p.request ? { ...p.request, status: 'delivered' } : p.request }));
+              setSection('delivered');
+              say(`Delivered ${request.test} ${value.trim()}% to Sara Sample — now visible in the patient record.`); }}>
+              Upload &amp; deliver result</button>
+          </div>)}
+    {section === 'delivered' && <div className="card space-y-3">
+      <h3 className="font-semibold">Delivered results</h3>
+      {s.result && request
+        ? <><p className="text-sm rounded-xl px-3 py-2 bg-navy-700 ring-1 ring-emerald-300/50" role="status">
+            ✓ Delivered to the patient record — {request.test} <b>{s.result.value}%</b> for Sara Sample,
+            issued {when(s.result.issuedAt)}.</p>
+          <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <b>{request.test}</b><span className="text-2xl font-bold text-sky2-300">{s.result.value}%</span></div>
+            <p className="text-sm text-sky2-200">Sara Sample · issued {when(s.result.issuedAt)} · Sample Lab</p>
+            <p className="text-sm">Reference: below 5.7%</p>
+            <p className="text-xs text-baby">sample data · in patient record</p></div></>
+        : <p className="text-sm text-sky2-200">Nothing delivered yet. Results you deliver are listed here in one place.</p>}
+    </div>}
+    {section === 'patients' && <div className="card space-y-3">
+      <h3 className="font-semibold">Patients with requests at this lab</h3>
+      {request
+        ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25">
+            <b>Sara Sample</b><span className="block text-xs text-baby mt-1">sample data ·
+              {pending} pending · {s.result ? 1 : 0} delivered</span>
+            <button type="button" className="btn-ghost text-sm mt-2"
+              onClick={() => setSection(s.result ? 'delivered' : 'pending')}>View requests</button></div>
+        : <p className="text-sm text-sky2-200">No patients yet. Patients appear here when a signed request is sent to this lab.</p>}
+    </div>}
+    </SectionLayout></>);
 }
 
 function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => void; say: (m: string) => void }) {
+  const [section, setSection] = useState('record');
   const [qr, setQr] = useState(''); const [hours, setHours] = useState(24);
   const makeShare = async () => {
     const token = Math.random().toString(36).slice(2, 12);
@@ -244,13 +357,44 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
     say(`Share link created, expires in ${hours}h.`);
   };
   return (<><h2 className="text-2xl font-bold">My record — Sara Sample</h2>
-    <div className="card space-y-2"><h3 className="font-semibold">Timeline</h3>
+    <SectionLayout label="Patient sections" active={section} onSelect={setSection} sections={[
+      { id: 'record', label: 'My Record' },
+      { id: 'results', label: 'My Results', badge: s.result ? 1 : 0 },
+      { id: 'prescriptions', label: 'My Prescriptions', badge: s.visit.status === 'signed' && s.meds.length ? 1 : 0 },
+      { id: 'doctors', label: 'My Doctors', badge: 1 },
+      { id: 'sharing', label: 'Sharing' },
+    ]}>
+    {section === 'record' && <div className="card space-y-2"><h3 className="font-semibold">Timeline — Sara Sample</h3>
       {s.visit.status === 'signed'
         ? <p className="text-sm">✓ Visit note &amp; prescription signed by the doctor</p>
         : <p className="text-sm text-sky2-200">No signed visits yet.</p>}
-      {s.result && <p className="text-sm">✓ HbA1c <b className="text-sky2-300">{s.result.value}%</b>, issued by the lab (reference below 5.7%)</p>}
-    </div>
-    <div className="card space-y-3"><h3 className="font-semibold">Share my record</h3>
+      {s.result && <p className="text-sm">✓ HbA1c <b className="text-sky2-300">{s.result.value}%</b>,
+        issued by the lab (reference below 5.7%)</p>}
+    </div>}
+    {section === 'results' && <div className="card space-y-3"><h3 className="font-semibold">My results</h3>
+      {s.result
+        ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <b>HbA1c</b><span className="text-2xl font-bold text-sky2-300">{s.result.value}%</span></div>
+            <p className="text-sm text-sky2-200">Issued {when(s.result.issuedAt)} · Sample Lab</p>
+            <p className="text-sm">Reference: below 5.7%</p>
+            <p className="text-xs text-baby">sample data</p></div>
+        : <p className="text-sm text-sky2-200">No results yet. Lab results delivered to your record appear here.</p>}
+    </div>}
+    {section === 'prescriptions' && <div className="card space-y-3"><h3 className="font-semibold">My prescriptions</h3>
+      {s.visit.status === 'signed' && s.meds.length
+        ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40 space-y-1">
+            {s.meds.map((m, i) => <p key={i} className="text-sm">💊 <b>{m.name}</b> {m.dose}, {m.frequency}</p>)}
+            <p className="text-xs text-baby">Signed by the doctor · sample data</p></div>
+        : <p className="text-sm text-sky2-200">No signed prescriptions yet.</p>}
+    </div>}
+    {section === 'doctors' && <div className="card space-y-3"><h3 className="font-semibold">My doctors</h3>
+      <div className="rounded-xl px-4 py-3 border border-sky2-400/25">
+        <b>Dr Sample</b>
+        <span className="block text-xs text-baby mt-1">Sample Clinic · active consent · sample data</span></div>
+      <p className="text-sm text-sky2-200">Only doctors with your active consent can see your record.</p>
+    </div>}
+    {section === 'sharing' && <div className="card space-y-3"><h3 className="font-semibold">Share my record</h3>
       <div className="flex gap-2">{[1, 24, 168].map(h =>
         <button key={h} className={hours === h ? 'btn' : 'btn-ghost'} onClick={() => setHours(h)}>{h === 168 ? '7 days' : `${h}h`}</button>)}</div>
       <button className="btn" onClick={makeShare}>Create QR share</button>
@@ -259,9 +403,12 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
         <p className="text-xs text-baby">Expires {new Date(s.share.expiresAt).toLocaleString()}</p>
         <button className="btn-ghost" onClick={() => setS(p => ({ ...p, accessLog: [...p.accessLog, `Viewed via share · ${new Date().toLocaleTimeString()}`] }))}>
           Simulate a view (demo)</button></div>}
-      {s.accessLog.length > 0 && <div><b className="text-sm">Access log</b>
-        {s.accessLog.map((a, i) => <p key={i} className="text-sm">{a}</p>)}</div>}
-    </div></>);
+      <div><b className="text-sm">Access log</b>
+        {s.accessLog.length
+          ? s.accessLog.map((a, i) => <p key={i} className="text-sm">{a}</p>)
+          : <p className="text-sm text-sky2-200">No accesses logged yet.</p>}</div>
+    </div>}
+    </SectionLayout></>);
 }
 
 // ---------------- Live (Supabase) screens ----------------
@@ -313,24 +460,32 @@ function Timeline({ patientId, say, notify = false }:
   if (!data) return <div className="space-y-2">{bar}
     {error ? <LoadError message={error} onRetry={reload} />
       : <p className="text-sm text-sky2-200">Loading timeline…</p>}</div>;
+  return <div className="space-y-2">{bar}<TimelineList data={data} /></div>;
+}
+type TimelineData = Awaited<ReturnType<typeof patientTimeline>>;
+function TimelineList({ data }: { data: TimelineData }) {
   const empty = !data.visits.length && !data.results.length;
-  return <div className="space-y-2">{bar}
+  return <div className="space-y-2">
     {empty && <p className="text-sm text-sky2-200">No signed visits or results yet.</p>}
     {data.visits.map(v => <p key={v.id} className="text-sm">
       {v.status === 'signed' ? '✓' : '…'} Visit {v.status}
       {v.signed_at ? ` ${when(v.signed_at)}` : ''}{v.note ? ` — ${v.note}` : ''}</p>)}
     {data.prescriptions.map(rx => <p key={rx.id} className="text-sm">💊 Prescription: {
       rx.items.map(m => `${m.name} ${m.dose}, ${m.frequency}`).join('; ') || '—'}</p>)}
-    {data.results.map(r => <p key={r.id} className="text-sm">✓ Result{' '}
-      <b className="text-sky2-300">{r.value}{r.unit ?? ''}</b> issued by the lab {when(r.issued_at)}
+    {data.results.map(r => <p key={r.id} className="text-sm">✓ {r.lab_requests?.test_name ?? 'Result'}{' '}
+      <b className="text-sky2-300">{r.value}{r.unit ?? ''}</b> issued by {r.labs?.name ?? 'the lab'} {when(r.issued_at)}
       {r.reference_range ? ` (reference ${r.reference_range})` : ''}</p>)}
   </div>;
 }
 
 function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => void }) {
   const patients = useLoad(doctorPatients, say);
+  const results = useLoad(doctorResults, say);
+  const [section, setSection] = useState('patients');
   const [sel, setSel] = useState<PatientRow | null>(null);
   const [search, setSearch] = useState('');
+  const [resultPatient, setResultPatient] = useState('all');
+  const [resultSearch, setResultSearch] = useState('');
   const [consent, setConsent] = useState(false);
   const [recording, setRecording] = useState(false); const [secs, setSecs] = useState(0);
   const [transcript, setTranscript] = useState(''); const [note, setNote] = useState('');
@@ -365,13 +520,37 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
     try {
       const doctorRowId = await myDoctorRowId(profile.id);
       await signAndSendVisit({ doctorRowId, patientId: patient.id, transcript, note: note.trim(), meds, labTest: labTest.trim() });
-      setDone(true); say(`Signed and sent to the lab for ${patient.full_name}. Nothing is sent unsigned.`);
+      setDone(true); results.reload();
+      say(`Signed and sent to the lab for ${patient.full_name}. Nothing is sent unsigned.`);
     } catch (e) { say(readable(e instanceof Error ? e.message : 'Sign failed')); }
     finally { setBusy(false); }
   };
+  const shownResults = (results.data ?? []).filter(r =>
+    (resultPatient === 'all' || r.patient_id === resultPatient) &&
+    `${r.patients?.full_name ?? ''} ${r.lab_requests?.test_name ?? ''}`
+      .toLowerCase().includes(resultSearch.trim().toLowerCase()));
+  const resultGroups = shownResults.reduce<{ id: string; name: string; rows: LabResultRow[] }[]>(
+    (groups, r) => {
+      const name = r.patients?.full_name
+        ?? patients.data?.find(p => p.id === r.patient_id)?.full_name
+        ?? 'Patient (sample data)';
+      const g = groups.find(x => x.id === r.patient_id);
+      if (g) g.rows.push(r); else groups.push({ id: r.patient_id, name, rows: [r] });
+      return groups;
+    }, []);
+  const noPatient = <div className="card space-y-2">
+    <p className="text-sm text-sky2-200">Choose a patient first — this section is for the selected patient.</p>
+    <button type="button" className="btn-ghost text-sm" onClick={() => setSection('patients')}>
+      Go to My Patients</button></div>;
   return (<>
     <h2 className="text-2xl font-bold">Doctor dashboard</h2>
-    <div className="card space-y-3">
+    <SectionLayout label="Doctor sections" active={section} onSelect={setSection} sections={[
+      { id: 'patients', label: 'My Patients', badge: patients.data?.length ?? 0 },
+      { id: 'record', label: 'Patient Record' },
+      { id: 'results', label: 'Results', badge: results.data?.length ?? 0 },
+      { id: 'visit', label: 'New Visit' },
+    ]}>
+    {section === 'patients' && <div className="card space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">Choose from my patients (with active consent)</h3>
         <div className="flex gap-2">
@@ -403,12 +582,51 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
           </button>;
         })}
       </div>
-      {patient && <p className="text-sm text-sky2-200">
-        Selected patient: <b className="text-white">{patient.full_name}</b> — timeline and new visit below are for this patient.</p>}
-    </div>
-    {patient && <div className="card space-y-3"><h3 className="font-semibold">Timeline — {patient.full_name}</h3>
-      <Timeline key={`${patient.id}-${String(done)}`} patientId={patient.id} say={say} /></div>}
-    {patient && <div className="card space-y-3"><h3 className="font-semibold">New visit — {patient.full_name}</h3>
+      {patient && <div className="space-y-2">
+        <p className="text-sm text-sky2-200">
+          Selected patient: <b className="text-white">{patient.full_name}</b> — Patient Record,
+          Results filter and New Visit use this patient.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-ghost text-sm" onClick={() => setSection('record')}>View record</button>
+          <button type="button" className="btn-ghost text-sm"
+            onClick={() => { setResultPatient(patient.id); setSection('results'); }}>View results</button>
+          <button type="button" className="btn text-sm" onClick={() => setSection('visit')}>New visit</button>
+        </div></div>}
+    </div>}
+    {section === 'record' && (patient
+      ? <div className="card space-y-3"><h3 className="font-semibold">Patient record — {patient.full_name}</h3>
+          <Timeline key={`${patient.id}-${String(done)}`} patientId={patient.id} say={say} /></div>
+      : noPatient)}
+    {section === 'results' && <div className="card space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">Results — all my patients</h3>
+        <button type="button" className="btn-ghost text-sm"
+          onClick={() => { results.reload(); say('Results refreshed.'); }}>↻ Refresh</button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <label className="text-sm flex-1 min-w-44">Patient
+          <select className="input mt-1" value={resultPatient}
+            onChange={e => setResultPatient(e.target.value)}>
+            <option value="all">All my patients</option>
+            {(patients.data ?? []).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}
+          </select></label>
+        <label className="text-sm flex-1 min-w-44">Search test or patient
+          <input className="input mt-1" type="search" placeholder="HbA1c, Sara…"
+            value={resultSearch} onChange={e => setResultSearch(e.target.value)} /></label>
+      </div>
+      {results.data === null && (results.error
+        ? <LoadError message={results.error} onRetry={results.reload} />
+        : <p className="text-sm text-sky2-200">Loading results…</p>)}
+      {results.data !== null && shownResults.length === 0 &&
+        <p className="text-sm text-sky2-200">No results here yet. Delivered lab results for your
+          consented patients appear in this one place.</p>}
+      {resultGroups.map(g => <div key={g.id} className="space-y-2">
+        <h4 className="font-semibold">{g.name}
+          <span className="ml-2 text-xs text-baby">{g.rows.length} result{g.rows.length === 1 ? '' : 's'} · sample data</span></h4>
+        {g.rows.map(r => <ResultCard key={r.id} result={r} patientName={g.name} />)}
+      </div>)}
+    </div>}
+    {section === 'visit' && (patient ? <div className="card space-y-3"><h3 className="font-semibold">New visit — {patient.full_name}</h3>
       <label className="flex gap-2 items-center"><input type="checkbox" checked={consent}
         onChange={e => setConsent(e.target.checked)} /> Patient consents to recording and record access</label>
       {!recording
@@ -437,18 +655,24 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
         {!done && <p className="text-xs text-baby">Unsigned drafts are never sent.</p>}
         {done && <div className="rounded-xl px-3 py-2 bg-navy-700 ring-1 ring-emerald-300/50 space-y-2" role="status">
           <p className="text-sm">✓ Signed and sent to the lab for {patient.full_name}. The signed visit is in the
-            timeline above; the lab result will appear there when delivered.</p>
+            Patient Record section; the lab result will appear there and in Results when delivered.</p>
           <button type="button" className="btn-ghost text-sm" onClick={() => {
             setDone(false); setConsent(false); setTranscript(''); setNote(''); setMeds([]); setLabTest('HbA1c');
           }}>Start another visit</button>
+          <button type="button" className="btn-ghost text-sm ml-2"
+            onClick={() => setSection('record')}>View patient record</button>
         </div>}</>}
-    </div>}
+    </div> : noPatient)}
+    </SectionLayout>
   </>);
 }
 
 function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void }) {
   const reqs = useLoad(labRequests, say);
   const delivered = useLoad(labDeliveredResults, say);
+  const [section, setSection] = useState('pending');
+  const [patientFilter, setPatientFilter] = useState<string | null>(null);
+  const [patientSearch, setPatientSearch] = useState('');
   const [selId, setSelId] = useState<string | null>(null);
   const [value, setValue] = useState('8.1'); const [file, setFile] = useState('');
   const [busy, setBusy] = useState(false);
@@ -459,8 +683,20 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
     say(`New lab request received live: ${row.test_name}`); reqs.reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
-  const pending = (reqs.data ?? []).filter(r => r.status !== 'delivered');
-  const doneReqs = (reqs.data ?? []).filter(r => r.status === 'delivered');
+  const allPending = (reqs.data ?? []).filter(r => r.status !== 'delivered');
+  const allDone = (reqs.data ?? []).filter(r => r.status === 'delivered');
+  const pending = allPending.filter(r => !patientFilter || r.patient_id === patientFilter);
+  const doneReqs = allDone.filter(r => !patientFilter || r.patient_id === patientFilter);
+  const labPatientCount = new Set((reqs.data ?? []).map(r => r.patient_id)).size;
+  const labPatients = [...new Map((reqs.data ?? []).map(r => [r.patient_id, {
+    id: r.patient_id,
+    name: r.patients?.full_name
+      ?? delivered.data?.find(x => x.patient_id === r.patient_id)?.patients?.full_name
+      ?? 'Patient (sample data)',
+    pending: allPending.filter(x => x.patient_id === r.patient_id).length,
+    delivered: allDone.filter(x => x.patient_id === r.patient_id).length,
+  }])).values()].filter(p =>
+    p.name.toLowerCase().includes(patientSearch.trim().toLowerCase()));
   const sel: LabRequestRow | null =
     reqs.data?.find(r => r.id === selId) ?? pending[0] ?? doneReqs[0] ?? null;
   const selResult: LabResultRow | undefined =
@@ -480,7 +716,7 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
         patientName, test: sel.test_name,
         value: result.value, unit: result.unit ?? '%', at: result.issued_at,
       });
-      setSelId(sel.id);
+      setSelId(sel.id); setSection('delivered');
       say(statusUpdated
         ? `Delivered ${sel.test_name} ${result.value}${result.unit ?? '%'} to ${patientName} — now visible in the patient record.`
         : `Delivered ${sel.test_name} ${result.value}${result.unit ?? '%'} to ${patientName} — visible in the patient record. Request status could not flip yet (needs migration 0005).`);
@@ -497,28 +733,37 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
     </button>);
   return (<>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-2xl font-bold">Lab queue</h2>
+      <h2 className="text-2xl font-bold">Lab</h2>
       <button type="button" className="btn-ghost text-sm"
-        onClick={() => { refreshAll(); say('Lab queue refreshed.'); }}>↻ Refresh</button>
+        onClick={() => { refreshAll(); say('Lab sections refreshed.'); }}>↻ Refresh</button>
     </div>
-    {confirmation && <div className="card ring-1 ring-emerald-300/60 space-y-1" role="status">
+    <SectionLayout label="Lab sections" active={section} onSelect={setSection} sections={[
+      { id: 'pending', label: 'Pending Requests', badge: allPending.length },
+      { id: 'delivered', label: 'Delivered Results', badge: allDone.length },
+      { id: 'patients', label: 'Patients', badge: labPatientCount },
+    ]}>
+    {patientFilter && section !== 'patients' && <div className="card flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm">Showing only <b>{labPatients.find(p => p.id === patientFilter)?.name ?? 'selected patient'}</b></p>
+      <button type="button" className="btn-ghost text-sm" onClick={() => setPatientFilter(null)}>
+        Show all patients</button></div>}
+    {section === 'delivered' && confirmation && <div className="card ring-1 ring-emerald-300/60 space-y-1" role="status">
       <p className="font-semibold">✓ Delivered to the patient record</p>
       <p className="text-sm">{confirmation.test} <b className="text-sky2-300">
         {confirmation.value}{confirmation.unit}</b> for {confirmation.patientName},
         issued {when(confirmation.at)}. It is now visible in {confirmation.patientName}&rsquo;s
-        record timeline and in the Delivered section below.</p>
+        record timeline and in Delivered Results here.</p>
     </div>}
-    <div className="card space-y-2">
+    {section === 'pending' && <div className="card space-y-2">
       <h3 className="font-semibold">Pending requests ({pending.length})</h3>
       {reqs.data === null && (reqs.error
         ? <LoadError message={reqs.error} onRetry={refreshAll} />
         : <p className="text-sm text-sky2-200">Loading…</p>)}
       {reqs.data !== null && pending.length === 0 && <p className="text-sm text-sky2-200">
         No pending requests. Signed requests sent to this lab appear here live;
-        delivered ones move to the Delivered section below.</p>}
+        delivered ones move to Delivered Results.</p>}
       {pending.map(row)}
-    </div>
-    {sel && sel.status !== 'delivered' && <div className="card space-y-3">
+    </div>}
+    {section === 'pending' && sel && sel.status !== 'delivered' && <div className="card space-y-3">
       <h3 className="font-semibold">Deliver result — {sel.test_name} for {sel.patients?.full_name ?? 'patient (sample data)'}</h3>
       <p className="text-xs text-baby">sample data · status {sel.status}</p>
       <label className="block text-sm">Result value (%)<input className="input mt-1" inputMode="decimal" value={value}
@@ -529,9 +774,9 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
       <button className="btn" disabled={busy} onClick={deliver}>
         {busy ? 'Delivering…' : 'Upload & deliver result'}</button>
       <p className="text-xs text-sky2-200">After delivery the result appears in the patient&rsquo;s
-        record timeline and in the Delivered section below.</p>
+        record timeline and in Delivered Results.</p>
     </div>}
-    {sel && sel.status === 'delivered' && <div className="card space-y-1 ring-1 ring-emerald-300/40">
+    {section === 'delivered' && sel && sel.status === 'delivered' && <div className="card space-y-1 ring-1 ring-emerald-300/40">
       <h3 className="font-semibold">✓ Delivered — {sel.test_name} for {sel.patients?.full_name ?? 'patient (sample data)'}</h3>
       {selResult
         ? <p className="text-sm">Result <b className="text-sky2-300">{selResult.value}{selResult.unit ?? ''}</b>,
@@ -540,11 +785,13 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
             Visible in the patient record.</p>
         : <p className="text-sm text-sky2-200">Delivered. Tap Refresh if the value has not loaded yet.</p>}
     </div>}
-    <div className="card space-y-2">
-      <h3 className="font-semibold">Delivered ({doneReqs.length})</h3>
-      {delivered.data === null && <p className="text-sm text-sky2-200">Loading delivered results…</p>}
+    {section === 'delivered' && <div className="card space-y-2">
+      <h3 className="font-semibold">Delivered results ({doneReqs.length})</h3>
+      {delivered.data === null && (delivered.error
+        ? <LoadError message={delivered.error} onRetry={refreshAll} />
+        : <p className="text-sm text-sky2-200">Loading delivered results…</p>)}
       {reqs.data !== null && doneReqs.length === 0 &&
-        <p className="text-sm text-sky2-200">Nothing delivered yet. Results you deliver will be listed here.</p>}
+        <p className="text-sm text-sky2-200">Nothing delivered yet. Results you deliver will be listed here in one place.</p>}
       {doneReqs.map(r => {
         const res = delivered.data?.find(x => x.request_id === r.id);
         return <button key={r.id} type="button" onClick={() => setSelId(r.id)} aria-pressed={sel?.id === r.id}
@@ -555,12 +802,56 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
           <span className="text-xs text-baby"> · delivered{res ? ` ${when(res.issued_at)}` : ''} · in patient record</span>
         </button>;
       })}
-    </div>
+    </div>}
+    {section === 'patients' && <div className="card space-y-3">
+      <h3 className="font-semibold">Patients with requests at this lab</h3>
+      <input className="input" type="search" placeholder="Search patients by name…"
+        aria-label="Search lab patients" value={patientSearch}
+        onChange={e => setPatientSearch(e.target.value)} />
+      {reqs.data === null && (reqs.error
+        ? <LoadError message={reqs.error} onRetry={refreshAll} />
+        : <p className="text-sm text-sky2-200">Loading patients…</p>)}
+      {reqs.data !== null && labPatients.length === 0 &&
+        <p className="text-sm text-sky2-200">No patients match. Patients appear here when a signed
+          request is sent to this lab.</p>}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {labPatients.map(p => <div key={p.id}
+          className="rounded-xl px-4 py-3 border border-sky2-400/25">
+          <b>{p.name}</b>
+          <span className="block text-xs text-baby mt-1">sample data ·
+            {' '}{p.pending} pending · {p.delivered} delivered</span>
+          <div className="flex flex-wrap gap-2 mt-2">
+            <button type="button" className="btn-ghost text-sm"
+              onClick={() => { setPatientFilter(p.id); setSection('pending'); }}>Pending</button>
+            <button type="button" className="btn-ghost text-sm"
+              onClick={() => { setPatientFilter(p.id); setSection('delivered'); }}>Delivered results</button>
+          </div></div>)}
+      </div>
+    </div>}
+    </SectionLayout>
   </>);
 }
 
 function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => void }) {
   const me = useLoad(() => myPatientRow(profile.id), say);
+  const [section, setSection] = useState('record');
+  const record = useLoad(
+    () => me.data ? patientTimeline(me.data.id)
+      : Promise.resolve({ visits: [], prescriptions: [], results: [] }),
+    say, [me.data?.id]);
+  const doctors = useLoad(
+    () => me.data ? myDoctors(me.data.id) : Promise.resolve([]), say, [me.data?.id]);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  useEffect(() => { if (record.data && me.data) setUpdatedAt(new Date()); }, [record.data, me.data]);
+  useEffect(() => {
+    if (!me.data) return;
+    return subscribeRecordLive(me.data.id, table => {
+      record.reload();
+      say(table === 'lab_results'
+        ? 'New lab result arrived in your record.' : 'Your record was updated.');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me.data?.id]);
   const [qr, setQr] = useState(''); const [hours, setHours] = useState(24);
   const [share, setShare] = useState<{ token: string; expires_at: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -581,11 +872,75 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
     <div className="card text-sm text-sky2-200">{me.error
       ? <LoadError message={me.error} onRetry={me.reload} />
       : 'Loading your record…'}</div></>;
+  const recordBar = <div className="flex flex-wrap items-center justify-between gap-2">
+    <span className="text-xs text-sky2-200/70">
+      {updatedAt ? `Updated ${updatedAt.toLocaleTimeString()}` : 'Loading…'}</span>
+    <button type="button" className="btn-ghost text-sm"
+      onClick={() => { record.reload(); say('Record refreshed.'); }}>↻ Refresh</button></div>;
+  const recordState = record.data === null
+    ? (record.error
+        ? <LoadError message={record.error} onRetry={record.reload} />
+        : <p className="text-sm text-sky2-200">Loading…</p>)
+    : null;
   return (<><h2 className="text-2xl font-bold">My record — {me.data.full_name}</h2>
-    <div className="card space-y-2"><h3 className="font-semibold">Timeline — {me.data.full_name}</h3>
+    <SectionLayout label="Patient sections" active={section} onSelect={setSection} sections={[
+      { id: 'record', label: 'My Record' },
+      { id: 'results', label: 'My Results', badge: record.data?.results.length ?? 0 },
+      { id: 'prescriptions', label: 'My Prescriptions', badge: record.data?.prescriptions.length ?? 0 },
+      { id: 'doctors', label: 'My Doctors', badge: doctors.data?.length ?? 0 },
+      { id: 'sharing', label: 'Sharing' },
+    ]}>
+    {section === 'record' && <div className="card space-y-2">
+      <h3 className="font-semibold">Timeline — {me.data.full_name}</h3>
       <p className="text-xs text-sky2-200">New lab results appear here automatically; use Refresh if you are waiting for one.</p>
-      <Timeline patientId={me.data.id} say={say} notify /></div>
-    <div className="card space-y-3"><h3 className="font-semibold">Share my record</h3>
+      {recordBar}
+      {recordState ?? (record.data && <TimelineList data={record.data} />)}
+    </div>}
+    {section === 'results' && <div className="card space-y-3">
+      <h3 className="font-semibold">My results</h3>
+      {recordBar}
+      {recordState}
+      {record.data !== null && record.data.results.length === 0 &&
+        <p className="text-sm text-sky2-200">No results yet. Lab results delivered to your record appear here in one place.</p>}
+      {record.data?.results.map(r =>
+        <ResultCard key={r.id} result={r} patientName={me.data!.full_name} />)}
+    </div>}
+    {section === 'prescriptions' && <div className="card space-y-3">
+      <h3 className="font-semibold">My prescriptions</h3>
+      {recordBar}
+      {recordState}
+      {record.data !== null && record.data.prescriptions.length === 0 &&
+        <p className="text-sm text-sky2-200">No signed prescriptions yet.</p>}
+      {record.data?.prescriptions.map(rx =>
+        <div key={rx.id} className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40 space-y-1">
+          {rx.items.length
+            ? rx.items.map((m, i) => <p key={i} className="text-sm">💊 <b>{m.name}</b> {m.dose}, {m.frequency}</p>)
+            : <p className="text-sm text-sky2-200">No medicines listed.</p>}
+          <p className="text-xs text-baby">Signed prescription · {when(rx.created_at)} · sample data</p>
+        </div>)}
+    </div>}
+    {section === 'doctors' && <div className="card space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">My doctors</h3>
+        <button type="button" className="btn-ghost text-sm"
+          onClick={() => { doctors.reload(); say('Doctors refreshed.'); }}>↻ Refresh</button>
+      </div>
+      {doctors.data === null && (doctors.error
+        ? <LoadError message={doctors.error} onRetry={doctors.reload} />
+        : <p className="text-sm text-sky2-200">Loading doctors…</p>)}
+      {doctors.data !== null && doctors.data.length === 0 &&
+        <p className="text-sm text-sky2-200">No doctors with active consent yet.</p>}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {doctors.data?.map(c => <div key={c.id}
+          className="rounded-xl px-4 py-3 border border-sky2-400/25">
+          <b>{c.doctors?.full_name ?? 'Doctor (sample data)'}</b>
+          <span className="block text-xs text-baby mt-1">
+            {c.doctors?.clinics?.name ?? 'Clinic not listed'} · active consent since {when(c.granted_at)} · sample data</span>
+        </div>)}
+      </div>
+      <p className="text-sm text-sky2-200">Only doctors with your active consent can see your record.</p>
+    </div>}
+    {section === 'sharing' &&     <div className="card space-y-3"><h3 className="font-semibold">Share my record</h3>
       <div className="flex gap-2">{[1, 24, 168].map(h =>
         <button key={h} className={hours === h ? 'btn' : 'btn-ghost'} onClick={() => setHours(h)}>
           {h === 168 ? '7 days' : `${h}h`}</button>)}</div>
@@ -600,7 +955,13 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
           try { await navigator.clipboard.writeText(`${location.origin}/share/${share.token}`); say('Share link copied.'); }
           catch { say('Copy failed — select the link text and copy it manually.'); }
         }}>Copy share link</button></div>}
-      {!!shares.data?.length && <div><b className="text-sm">My shares</b>
+      <div><b className="text-sm">My shares</b>
+        {shares.data === null && (shares.error
+          ? <LoadError message={shares.error} onRetry={shares.reload} />
+          : <p className="text-sm text-sky2-200">Loading shares…</p>)}
+        {shares.data !== null && shares.data.length === 0 &&
+          <p className="text-sm text-sky2-200">No shares yet. Create a QR share above.</p>}</div>
+      {!!shares.data?.length && <div>
         {shares.data.map(sh => <p key={sh.id} className="text-sm break-all">
           …{sh.token.slice(-6)} · expires {when(sh.expires_at)}{sh.revoked_at ? ' · revoked' : ''}
           {!sh.revoked_at && <button type="button" className="ml-2 text-sky2-300 underline"
@@ -609,8 +970,13 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
               catch (e) { say(readable(e instanceof Error ? e.message : 'Revoke failed')); }
             }}>revoke</button>}</p>)}</div>}
       <div><b className="text-sm">Access log</b>
-        {log.data?.length
-          ? log.data.map(a => <p key={a.id} className="text-sm">{a.actor} · {a.action} · {when(a.created_at)}</p>)
-          : <p className="text-sm text-sky2-200">No accesses logged yet.</p>}</div>
-    </div></>);
+        {log.data === null
+          ? (log.error
+              ? <LoadError message={log.error} onRetry={log.reload} />
+              : <p className="text-sm text-sky2-200">Loading access log…</p>)
+          : log.data.length
+            ? log.data.map(a => <p key={a.id} className="text-sm">{a.actor} · {a.action} · {when(a.created_at)}</p>)
+            : <p className="text-sm text-sky2-200">No accesses logged yet.</p>}</div>
+    </div>}
+    </SectionLayout></>);
 }

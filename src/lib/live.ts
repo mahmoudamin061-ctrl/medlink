@@ -27,6 +27,8 @@ export type LabResultRow = {
   id: string; request_id: string; patient_id: string; lab_id: string;
   value: string; unit: string | null; reference_range: string | null;
   report_path: string | null; issued_at: string;
+  patients?: { full_name: string } | null;
+  lab_requests?: { test_name: string } | null;
 };
 export type ShareRow = {
   id: string; patient_id: string; token: string;
@@ -145,21 +147,29 @@ export async function labRequests(): Promise<LabRequestRow[]> {
     .select('*, patients(full_name)').order('created_at', { ascending: false });
   return unwrap(data as LabRequestRow[] | null, error) ?? [];
 }
+export async function labDeliveredResults(): Promise<LabResultRow[]> {
+  // RLS: only results issued by this lab. Patient/test joins may be null if
+  // a policy is missing; the UI falls back to ids/labels rather than hiding rows.
+  const { data, error } = await db().from('lab_results')
+    .select('*, patients(full_name), lab_requests(test_name)')
+    .order('issued_at', { ascending: false });
+  return unwrap(data as LabResultRow[] | null, error) ?? [];
+}
 export async function deliverResult(args: {
   request: LabRequestRow; labId: string; value: string; unit: string;
   referenceRange: string; reportPath: string | null;
-}): Promise<{ statusUpdated: boolean }> {
+}): Promise<{ statusUpdated: boolean; result: LabResultRow }> {
   const ins = await db().from('lab_results').insert({
     request_id: args.request.id, patient_id: args.request.patient_id, lab_id: args.labId,
     value: args.value, unit: args.unit || null,
     reference_range: args.referenceRange || null, report_path: args.reportPath,
-  });
-  if (ins.error) throw new Error(readable(ins.error.message));
+  }).select('*').single();
+  const result = unwrap(ins.data as LabResultRow | null, ins.error);
   // Needs the lab UPDATE policy proposed in 0005; result is already delivered
   // to the patient record even if this status flip is blocked.
   const upd = await db().from('lab_requests')
     .update({ status: 'delivered' }).eq('id', args.request.id).select('id');
-  return { statusUpdated: !upd.error && (upd.data?.length ?? 0) > 0 };
+  return { statusUpdated: !upd.error && (upd.data?.length ?? 0) > 0, result };
 }
 export function subscribeLabRequestsLive(onInsert: (row: LabRequestRow) => void) {
   const client = supabase;
@@ -171,12 +181,42 @@ export function subscribeLabRequestsLive(onInsert: (row: LabRequestRow) => void)
   return () => { void client.removeChannel(ch); };
 }
 
+/**
+ * Live timeline refresh for one patient record. Needs lab_results / visits /
+ * prescriptions in the supabase_realtime publication (migration 0008); until
+ * that is applied the subscription simply never fires and the visible Refresh
+ * button in the UI remains the fallback. RLS still filters every event.
+ */
+export function subscribeRecordLive(
+  patientId: string,
+  onChange: (table: string) => void,
+) {
+  const client = supabase;
+  if (!client) return () => {};
+  const filter = `patient_id=eq.${patientId}`;
+  const ch = client.channel(`record-live-${patientId}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'lab_results', filter },
+      () => onChange('lab_results'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'visits', filter },
+      () => onChange('visits'))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'prescriptions', filter },
+      () => onChange('prescriptions'))
+    .subscribe();
+  return () => { void client.removeChannel(ch); };
+}
+
 // ---- Patient ----
 export async function createShare(patientId: string, hours: number): Promise<ShareRow> {
   const expires = new Date(Date.now() + hours * 3600_000).toISOString();
   const { data, error } = await db().from('shares')
     .insert({ patient_id: patientId, expires_at: expires }).select('*').single();
   return unwrap(data as ShareRow | null, error);
+}
+export async function revokeShare(shareId: string): Promise<void> {
+  const { data, error } = await db().from('shares')
+    .update({ revoked_at: new Date().toISOString() }).eq('id', shareId).select('id');
+  if (error) throw new Error(readable(error.message));
+  if (!data?.length) throw new Error('Share could not be revoked for this account.');
 }
 export async function myShares(patientId: string): Promise<ShareRow[]> {
   const { data, error } = await db().from('shares').select('*')

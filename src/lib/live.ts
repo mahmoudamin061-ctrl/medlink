@@ -12,7 +12,8 @@ export type Profile = {
   clinic_id: string | null; lab_id: string | null;
   status: ProfileStatus; created_at?: string;
 };
-export type PatientRow = { id: string; full_name: string; date_of_birth: string | null };
+export type PatientRow = { id: string; full_name: string; date_of_birth: string | null;
+  allergies?: string | null; current_medications?: string | null };
 export type VisitRow = {
   id: string; patient_id: string; doctor_id: string; status: 'draft' | 'signed';
   transcript: string | null; note: string | null; signed_at: string | null; created_at: string;
@@ -174,7 +175,7 @@ export async function myDoctorRowId(uid: string): Promise<string> {
 }
 export async function myPatientRow(uid: string): Promise<PatientRow> {
   const { data, error } = await db().from('patients')
-    .select('id, full_name, date_of_birth').eq('profile_id', uid).single();
+    .select('*').eq('profile_id', uid).single();
   return unwrap(data as PatientRow | null, error);
 }
 
@@ -182,7 +183,7 @@ export async function myPatientRow(uid: string): Promise<PatientRow> {
 export async function doctorPatients(): Promise<PatientRow[]> {
   // RLS: only patients with active consent for this doctor are returned.
   const { data, error } = await db().from('patients')
-    .select('id, full_name, date_of_birth').order('full_name');
+    .select('*').order('full_name');
   return unwrap(data as PatientRow[] | null, error) ?? [];
 }
 export async function patientTimeline(patientId: string) {
@@ -343,6 +344,38 @@ export async function myDoctors(patientId: string): Promise<ConsentDoctorRow[]> 
     .eq('patient_id', patientId).is('revoked_at', null)
     .order('granted_at', { ascending: false });
   return unwrap(data as ConsentDoctorRow[] | null, error) ?? [];
+}
+export type DoctorDirectoryRow = {
+  id: string; full_name: string; clinics?: { name: string } | null;
+};
+/** Every doctor the patient could grant consent to (doctors_read policy),
+    plus the patient's own consents including revoked ones, so consent can
+    be granted, revoked and granted again. consent_patient is FOR ALL with
+    with-check patient_id = my_patient_id(), so no migration is needed. */
+export async function doctorDirectory(): Promise<DoctorDirectoryRow[]> {
+  const { data, error } = await db().from('doctors')
+    .select('id, full_name, clinics(name)').order('full_name');
+  return unwrap(data as DoctorDirectoryRow[] | null, error) ?? [];
+}
+export async function myConsents(patientId: string): Promise<ConsentDoctorRow[]> {
+  const { data, error } = await db().from('consents')
+    .select('id, granted_at, revoked_at, doctors(id, full_name, clinics(name))')
+    .eq('patient_id', patientId)
+    .order('granted_at', { ascending: false });
+  return unwrap(data as ConsentDoctorRow[] | null, error) ?? [];
+}
+export async function grantConsent(patientId: string, doctorId: string): Promise<void> {
+  const { error } = await db().from('consents').upsert(
+    { patient_id: patientId, doctor_id: doctorId, scope: 'record_access',
+      granted_at: new Date().toISOString(), revoked_at: null },
+    { onConflict: 'patient_id,doctor_id,scope' });
+  if (error) throw new Error(readable(error.message));
+}
+export async function revokeConsent(consentId: string): Promise<void> {
+  const { data, error } = await db().from('consents')
+    .update({ revoked_at: new Date().toISOString() }).eq('id', consentId).select('id');
+  if (error) throw new Error(readable(error.message));
+  if (!data?.length) throw new Error('Consent could not be revoked for this account.');
 }
 export async function createShare(patientId: string, hours: number): Promise<ShareRow> {
   const expires = new Date(Date.now() + hours * 3600_000).toISOString();
@@ -527,4 +560,59 @@ export async function addLab(adminId: string, name: string): Promise<LabRow> {
   const row = unwrap(data as LabRow | null, error);
   await audit(adminId, 'add_lab', 'labs', row.id);
   return row;
+}
+
+// ---- Priority features (migration 0010) ----
+export async function updateMyHealth(patientId: string, allergies: string, meds: string): Promise<void> {
+  const { data, error } = await db().from('patients')
+    .update({ allergies: allergies.trim() || null, current_medications: meds.trim() || null })
+    .eq('id', patientId).select('id');
+  if (error) throw new Error(readable(error.message) +
+    ' If this mentions a missing column, migration 0010 has not run yet.');
+  if (!data?.length) throw new Error('Your health details could not be saved for this account.');
+}
+/** Record per-visit consent (granted or refused) in the access log.
+    Needs the access_log insert policy in migration 0010; callers treat a
+    failure as non-blocking and tell the user it was not logged yet. */
+export async function logVisitConsent(patientId: string, doctorName: string, granted: boolean): Promise<void> {
+  const { error } = await db().from('access_log').insert({
+    patient_id: patientId,
+    actor: doctorName,
+    action: granted ? 'visit_consent_granted' : 'visit_consent_refused_manual_entry',
+  });
+  if (error) throw new Error(readable(error.message));
+}
+export type CorrectionRow = {
+  id: string; patient_id: string; field_ref: string; message: string;
+  status: 'open' | 'resolved'; created_at: string; resolved_at: string | null;
+  patients?: { full_name: string } | null;
+};
+export async function createCorrection(patientId: string, fieldRef: string, message: string): Promise<CorrectionRow> {
+  const { data, error } = await db().from('correction_requests')
+    .insert({ patient_id: patientId, field_ref: fieldRef, message })
+    .select('*').single();
+  if (error) throw new Error(readable(error.message) +
+    ' If this mentions a missing table, migration 0010 has not run yet.');
+  return data as CorrectionRow;
+}
+export async function myCorrections(patientId: string): Promise<CorrectionRow[]> {
+  const { data, error } = await db().from('correction_requests')
+    .select('*').eq('patient_id', patientId)
+    .order('created_at', { ascending: false });
+  if (error) return []; // table arrives with migration 0010
+  return (data as CorrectionRow[]) ?? [];
+}
+export async function adminCorrections(): Promise<CorrectionRow[]> {
+  const { data, error } = await db().from('correction_requests')
+    .select('*, patients(full_name)')
+    .order('created_at', { ascending: false });
+  if (error) return [];
+  return (data as CorrectionRow[]) ?? [];
+}
+export async function resolveCorrection(id: string): Promise<void> {
+  const { data, error } = await db().from('correction_requests')
+    .update({ status: 'resolved', resolved_at: new Date().toISOString() })
+    .eq('id', id).select('id');
+  if (error) throw new Error(readable(error.message));
+  if (!data?.length) throw new Error('Correction request could not be resolved.');
 }

@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import Logo from './components/Logo';
 import {
-  ChartCard, StatStrip, BarChart, TrendChart, TimelineDiagram, LoopDiagram,
+  ChartCard, StatStrip, BarChart, TrendChart, TimelineDiagram,
   referenceBand, ageLabel, type TimelineEvent,
 } from './components/charts';
 import { loginConsult, clinicReception, labTechnician, patientPhone } from './photos';
+import {
+  LAB_CATALOG, catalogFor, FlagChip, Skeleton, SearchPalette, Notifications,
+  ConfirmDialog, PrintSheet, printSheet, downloadCsv, turnaroundLabel, deltaLabel,
+  IssuedBy, PrescriptionSheet, PATIENT_STRINGS, type PatientLang,
+  type SearchItem, type Notice,
+} from './components/extras';
 import { DEMO_ACCOUNTS, READY_TRANSCRIPT, READY_DRAFT, type Role } from './lib/demo';
 import { supabase, supabaseConfigured, signIn } from './lib/supabase';
 import { canSendToLab, signVisit, sendLabRequest } from './lib/rules.js';
@@ -16,6 +22,9 @@ import {
   signAndSendVisit, labRequests, labDeliveredResults, deliverResult,
   subscribeLabRequestsLive, subscribeRecordLive,
   createShare, revokeShare, myShares, myAccessLog, readable,
+  doctorDirectory, myConsents, grantConsent, revokeConsent,
+  updateMyHealth, logVisitConsent, createCorrection, myCorrections,
+  adminCorrections, resolveCorrection,
   adminOverview, adminProfiles, adminClinics, adminLabs, adminActivity,
   approveProfile, rejectProfile, addClinic, addLab,
   type Profile, type PatientRow, type LabRequestRow, type LabResultRow,
@@ -39,8 +48,35 @@ export default function App() {
   const [checking, setChecking] = useState(supabaseConfigured);
   const [profileError, setProfileError] = useState('');
   const [s, setS] = useState<State>(initial);
-  const [toast, setToast] = useState('');
-  const say = (m: string) => { setToast(m); setTimeout(() => setToast(''), 4500); };
+  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+  const say = (m: string) => {
+    const id = Date.now() + Math.random();
+    setToasts(t => [...t.slice(-2), { id, text: m }]);
+    setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 5200);
+  };
+  const toast = toasts[toasts.length - 1]?.text ?? '';
+  const [installEvent, setInstallEvent] = useState<Event | null>(null);
+  // Session timeout warning after 30 minutes without activity.
+  useEffect(() => {
+    if (!profile && !role) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => say(
+        'You have been inactive for 30 minutes. For patient privacy, sign out when you finish.'),
+        30 * 60_000);
+    };
+    const events = ['pointerdown', 'keydown', 'touchstart'] as const;
+    events.forEach(e => window.addEventListener(e, arm, { passive: true }));
+    arm();
+    return () => { clearTimeout(timer); events.forEach(e => window.removeEventListener(e, arm)); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.id, role]);
+  useEffect(() => {
+    const onPrompt = (e: Event) => { e.preventDefault(); setInstallEvent(e); };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, []);
 
   // Restore a live Supabase session and route by profile role (no switcher).
   useEffect(() => {
@@ -106,13 +142,18 @@ export default function App() {
     : null;
   return (
     <div className="min-h-dvh">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <header className="app-header on-navy flex flex-wrap items-center justify-between gap-2 px-5 py-3 sticky top-0 z-10">
         <Logo /><div className="flex flex-wrap items-center gap-3 text-sm">
           <span className="capitalize">{profile ? `${profile.display_name}, ${liveRole}` : `${role}, demo account`}</span>
           <span className="mode-chip">{profile ? 'Live, sample data' : 'Demo mode, sample data'}</span>
+          {installEvent && <button className="btn-ghost" onClick={async () => {
+            const ev = installEvent as Event & { prompt: () => Promise<void> };
+            await ev.prompt(); setInstallEvent(null);
+          }}>Install app</button>}
           <button className="btn-ghost" onClick={signOut}>Sign out</button>
         </div></header>
-      <main className="shell-main max-w-6xl mx-auto px-4 py-6 sm:px-6 space-y-6">
+      <main id="main-content" className="shell-main max-w-6xl mx-auto px-4 py-6 sm:px-6 space-y-6">
         {band
           ? <div className="role-band">
               <img src={band.src} width={band.w} height={band.h} alt={band.alt} loading="lazy" />
@@ -139,12 +180,13 @@ export default function App() {
             <a className="underline" href="https://www.pexels.com/photo/healthy-person-woman-hand-6823504/">Artem Podrez</a> (Pexels).</p>
         </footer>
       </main>
-      {toast && <div role="status" aria-live="polite"
-        className="fixed bottom-5 left-1/2 -translate-x-1/2 z-20 max-w-[92vw] font-semibold rounded-xl px-4 py-3 flex items-center gap-3"
-        style={{ background: 'var(--navy)', color: 'var(--paper)', boxShadow: 'var(--toast-shadow)' }}>
-        <span>{toast}</span>
-        <button type="button" aria-label="Dismiss message" className="font-bold" onClick={() => setToast('')}>×</button>
-      </div>}
+      <div className="toast-stack" role="status" aria-live="polite">
+        {toasts.map(t => <div key={t.id} className="toast-item">
+          <span>{t.text}</span>
+          <button type="button" aria-label="Dismiss message"
+            onClick={() => setToasts(x => x.filter(y => y.id !== t.id))}>×</button>
+        </div>)}
+      </div>
     </div>);
 }
 
@@ -155,6 +197,11 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [journeyQr, setJourneyQr] = useState('');
+  useEffect(() => {
+    QRCode.toDataURL(`${location.origin}/share/sample`, { width: 240 })
+      .then(setJourneyQr).catch(() => setJourneyQr(''));
+  }, []);
   const realLogin = async (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!email.trim() || !password) { say('Enter your email and password.'); return; }
@@ -194,17 +241,63 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
     } catch (e) { say(readable(e instanceof Error ? e.message : 'Sign up failed')); }
     finally { setBusy(false); }
   };
+  const journey = [
+    { n: 1, img: loginConsult, w: 1400, h: 933,
+      alt: 'Doctor consulting a patient in a clinic office',
+      title: 'Doctor signs the visit',
+      line: 'With your consent, the visit is recorded, AI drafts the note and prescription, the doctor edits and signs.' },
+    { n: 2, img: labTechnician, w: 1400, h: 933,
+      alt: 'Lab technician examining a sample under a microscope',
+      title: 'Lab delivers the result',
+      line: 'The signed lab request reaches the lab live. The result is issued by the lab, with its upload time.' },
+    { n: 3, img: patientPhone, w: 1400, h: 788,
+      alt: 'Patient checking health readings on a phone',
+      title: 'It lands in your record',
+      line: 'Visits, prescriptions and results in one timeline you own, with trends and reference ranges.' },
+    { n: 4, img: journeyQr, w: 240, h: 240,
+      alt: 'QR code for sharing a record with expiry',
+      title: 'You share by QR',
+      line: 'Share with any doctor by QR, with an expiry you choose. Every view is logged, revoke any time.' },
+  ];
   return (<div className="min-h-dvh grid lg:grid-cols-2">
-    <figure className="login-photo">
-      <img src={loginConsult} width={1400} height={933} fetchPriority="high"
-        alt="Doctor consulting a patient in a clinic office" />
-      <figcaption className="login-caption on-navy">
+    <section className="journey-panel on-navy" aria-label="How MedLink works">
+      <div className="journey-head">
         <Logo size={40} />
-        <span className="text-[15px]">One connected history, from visit to lab result.</span>
-        <span className="text-xs" style={{ color: 'var(--baby)' }}>
-          Photo: <a className="underline" href="https://www.pexels.com/photo/woman-in-white-suit-with-stethoscope-talking-to-a-person-7579823/">cottonbro studio</a>, Pexels</span>
-      </figcaption>
-    </figure>
+        <div>
+          <h2>One connected history, from visit to lab result.</h2>
+          <p>For patients, doctors and labs. Free for patients.
+            Doctor and lab accounts are approved by an admin first.</p>
+        </div>
+      </div>
+      <ol className="journey-steps">
+        {journey.map(step => <li key={step.n} className="journey-step">
+          <span className="journey-num" aria-hidden="true">{step.n}</span>
+          {step.img
+            ? <img src={step.img} width={step.w} height={step.h} alt={step.alt}
+                loading={step.n === 1 ? 'eager' : 'lazy'}
+                fetchPriority={step.n === 1 ? 'high' : 'auto'}
+                className={step.n === 4 ? 'journey-qr' : undefined} />
+            : <span className="journey-qr-fallback" aria-label={step.alt}>QR</span>}
+          <div>
+            <h3>{step.title}</h3>
+            <p>{step.line}</p>
+          </div>
+          {step.n < 4 && <span className="journey-arrow" aria-hidden="true">↓</span>}
+        </li>)}
+      </ol>
+      <p className="journey-consent">
+        <span aria-hidden="true">↩</span> Consent flows back: you grant or revoke doctor
+        access, and consent is asked again before every visit.
+      </p>
+      <p className="journey-close">
+        Nothing is sent unsigned. The patient owns the record and controls sharing.
+      </p>
+      <p className="journey-credits">
+        Photos: <a className="underline" href="https://www.pexels.com/photo/woman-in-white-suit-with-stethoscope-talking-to-a-person-7579823/">cottonbro studio</a>,{' '}
+        <a className="underline" href="https://www.pexels.com/photo/woman-wearing-a-white-lab-coat-looking-through-a-microscope-8770727/">Gustavo Fring</a>,{' '}
+        <a className="underline" href="https://www.pexels.com/photo/healthy-person-woman-hand-6823504/">Artem Podrez</a> (Pexels).
+        Sample data only.</p>
+    </section>
     <div className="grid place-items-center px-5 py-10">
       <div className="w-full max-w-md space-y-5">
         <div>
@@ -275,10 +368,6 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
             <span>{a.label}</span><span className="text-xs" style={{ color: 'var(--muted)' }}>{a.email}</span></button>)}
         </div>
         {toast && <p className="text-sm font-medium" role="status">{toast}</p>}
-        <div className="pt-2">
-          <h2 className="text-base font-semibold mb-2">How MedLink works</h2>
-          <LoopDiagram />
-        </div>
       </div>
     </div>
   </div>);
@@ -338,7 +427,10 @@ function demoEvents(s: State): TimelineEvent[] {
     at: s.result.issuedAt });
   return ev;
 }
-function ResultCard({ result, patientName }: { result: LabResultRow; patientName?: string }) {
+function ResultCard({ result, patientName, previous }: {
+  result: LabResultRow; patientName?: string; previous?: LabResultRow;
+}) {
+  const delta = deltaLabel(result.value, previous?.value, result.unit ?? '');
   return <div className="signed-note space-y-1">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <b>{result.lab_requests?.test_name ?? 'Lab result'}</b>
@@ -349,9 +441,29 @@ function ResultCard({ result, patientName }: { result: LabResultRow; patientName
       {', issued '}{when(result.issued_at)}
       {result.labs?.name ? `, ${result.labs.name}` : ', lab'}
     </p>
-    {result.reference_range && <p className="text-sm">Reference: {result.reference_range}</p>}
+    {result.reference_range && <p className="text-sm">Reference: {result.reference_range}{' '}
+      <FlagChip value={result.value} reference={result.reference_range} /></p>}
+    {delta && <p className="text-sm">{delta}</p>}
     {result.report_path && <p className="text-xs text-baby">Report: {result.report_path}</p>}
+    <p><IssuedBy lab={result.labs?.name} at={result.issued_at} /></p>
     <p className="text-xs text-baby">sample data, in patient record</p>
+  </div>;
+}
+
+/** Previous result of the same test for the same patient, from loaded rows. */
+function previousOf(all: LabResultRow[], r: LabResultRow): LabResultRow | undefined {
+  return all
+    .filter(x => x.patient_id === r.patient_id && x.id !== r.id
+      && (x.lab_requests?.test_name ?? '') === (r.lab_requests?.test_name ?? '')
+      && +new Date(x.issued_at) < +new Date(r.issued_at))
+    .sort((a, b) => +new Date(b.issued_at) - +new Date(a.issued_at))[0];
+}
+function WorkspaceTools({ scope, searchItems, notices }: {
+  scope: string; searchItems: SearchItem[]; notices: Notice[];
+}) {
+  return <div className="flex flex-wrap gap-2 justify-end">
+    <SearchPalette items={searchItems} scope={scope} />
+    <Notifications scope={scope} items={notices} />
   </div>;
 }
 
@@ -374,7 +486,7 @@ function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => 
   };
   const sign = () => {
     try {
-      const visit = signVisit({ ...s.visit, consent: s.consent }, 'doctor-demo');
+      const visit = signVisit({ ...s.visit, consent: true }, 'doctor-demo'); // record consent exists; recording consent is per visit
       const request = sendLabRequest(visit, { labId: 'lab-demo', patientId: 'patient-demo', test: s.labTest, status: 'draft' });
       setS(p => ({ ...p, visit, request }));
       say('Signed and sent to the lab. Nothing is sent unsigned.');
@@ -421,22 +533,48 @@ function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => 
         ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <b>HbA1c</b><span className="text-2xl font-bold text-sky2-300">{s.result.value}%</span></div>
-            <p className="text-sm text-sky2-200">Sara Sample, issued {when(s.result.issuedAt)}, Sample Lab</p>
-            <p className="text-sm">Reference: below 5.7%</p>
+            <p><IssuedBy lab="Sample Lab" at={s.result.issuedAt} /></p>
+            <p className="text-sm">Reference: below 5.7%{' '}
+              <FlagChip value={s.result.value} reference="below 5.7%" /></p>
             <p className="text-xs text-baby">sample data, in patient record</p></div>
         : <p className="text-sm text-sky2-200">No results yet. Delivered lab results for your patients appear here in one place.</p>}
       </div></div>}
     {section === 'visit' && <div className="card space-y-3"><h3 className="font-semibold">New visit: Sara Sample</h3>
-      <label className="flex gap-2 items-center"><input type="checkbox" checked={s.consent}
-        onChange={e => setS(p => ({ ...p, consent: e.target.checked }))} /> Patient consents to recording and record access</label>
-      {!recording
-        ? <button className="btn" disabled={!s.consent} onClick={startRec}>● Record visit</button>
+      <div className="rounded-xl px-4 py-3 border border-sky2-400/25 space-y-1">
+        <p className="text-sm"><b>Allergies:</b> Penicillin (sample data)</p>
+        <p className="text-sm"><b>Current medications:</b> Metformin 1000 mg twice daily (sample data)</p>
+      </div>
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-semibold">Consent for this visit</legend>
+        <p className="text-sm text-sky2-200">Ask before every visit. The answer is recorded in the
+          patient access log. If refused, write the visit manually, no recording.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" aria-pressed={s.consent}
+            className={s.consent ? 'btn text-sm' : 'btn-ghost text-sm'}
+            onClick={() => {
+              setS(p => ({ ...p, consent: true,
+                accessLog: [...p.accessLog, `Visit consent granted, ${new Date().toLocaleTimeString()}`] }));
+              say('Consent granted for this visit, recorded in the access log (demo).');
+            }}>Patient consents to recording</button>
+          <button type="button" className="btn-ghost text-sm"
+            onClick={() => {
+              setS(p => ({ ...p, consent: false, transcript: 'Manual entry',
+                note: p.note || 'Manual visit note. ', meds: p.meds.length ? p.meds : READY_DRAFT.medicines,
+                accessLog: [...p.accessLog, `Visit consent refused, manual entry, ${new Date().toLocaleTimeString()}`] }));
+              say('Recording refused, recorded in the access log. Write the visit manually below (demo).');
+            }}>Patient refused, write manually</button>
+        </div>
+      </fieldset>
+      {s.consent && (!recording
+        ? <button className="btn" onClick={startRec}>● Record visit</button>
         : <div className="flex items-center gap-3"><span className="text-red-400 animate-pulse">●</span>
             <span>{String(Math.floor(secs / 60)).padStart(2, '0')}:{String(secs % 60).padStart(2, '0')}</span>
             <span className="flex gap-1 items-end h-6">{[0, 1, 2, 3, 4, 5].map(i =>
               <span key={i} className="wave-bar w-1.5 bg-sky2-400 rounded" style={{ height: 18, animationDelay: `${i * 0.12}s` }} />)}</span>
-            <button className="btn" onClick={stopRec}>Stop &amp; transcribe</button></div>}
-      {s.transcript && <><p className="text-sm"><b>Transcript:</b> {s.transcript}</p>
+            <button className="btn" onClick={stopRec}>Stop &amp; transcribe</button></div>)}
+      {s.transcript && <>{s.transcript === 'Manual entry'
+        ? <p className="text-sm"><b>Manual entry.</b> No recording was made for this visit.</p>
+        : <p className="text-sm"><b>Transcript:</b> {s.transcript}</p>}
         <label className="block text-sm">AI draft note (edit before signing)
           <textarea className="input mt-1" rows={3} value={s.note} onChange={e => setS(p => ({ ...p, note: e.target.value }))} /></label>
         <div><b className="text-sm">Prescription draft</b>
@@ -447,13 +585,35 @@ function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => 
             <input className="input" placeholder="Dose" value={newMed.dose} onChange={e => setNewMed({ ...newMed, dose: e.target.value })} />
             <input className="input" placeholder="Frequency" value={newMed.frequency} onChange={e => setNewMed({ ...newMed, frequency: e.target.value })} />
             <button className="btn-ghost" onClick={() => newMed.name && setS(p => ({ ...p, meds: [...p.meds, newMed] }))}>Add</button></div></div>
-        <label className="block text-sm">Lab request
-          <input className="input mt-1" value={s.labTest} onChange={e => setS(p => ({ ...p, labTest: e.target.value }))} /></label>
+        <div>
+          <span className="text-sm font-medium">Lab request, quick pick</span>
+          <div className="chip-row mt-1">
+            {LAB_CATALOG.map(c => <button key={c.test} type="button"
+              className={s.labTest === c.test ? 'btn text-sm' : 'btn-ghost text-sm'}
+              aria-pressed={s.labTest === c.test}
+              onClick={() => setS(p => ({ ...p, labTest: c.test }))}>{c.test}</button>)}
+          </div>
+          <label className="block text-sm mt-2">Or type a test
+            <input className="input mt-1" value={s.labTest} onChange={e => setS(p => ({ ...p, labTest: e.target.value }))} /></label>
+        </div>
+        {s.result && s.labTest.trim().toLowerCase() === 'hba1c' &&
+          <p className="text-sm rounded-xl px-3 py-2 border" role="alert"
+            style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>
+            Possible duplicate test: HbA1c was already delivered for Sara Sample on{' '}
+            {when(s.result.issuedAt)} with value {s.result.value}% (Sample Lab).
+            Ordering again may repeat a test. You can still proceed if it is needed.</p>}
         <SignaturePad />
         <button className="btn" onClick={sign} disabled={s.visit.status === 'signed'}>
           {s.visit.status === 'signed' ? `Signed ${s.visit.signedAt?.slice(11, 16)}, sent to lab` : 'Sign & send'}</button>
-        {!canSendToLab(s.visit) && <p className="text-xs text-baby">Unsigned drafts are never sent.</p>}</>}
+        {!canSendToLab(s.visit) && <p className="text-xs text-baby">Unsigned drafts are never sent.</p>}
+        {s.visit.status === 'signed' &&
+          <button type="button" className="btn-ghost text-sm ml-2" onClick={printSheet}>
+            Print prescription</button>}</>}
     </div>}
+    <PrescriptionSheet clinic="Sample Clinic" doctor="Dr Sample" patient="Sara Sample"
+      date={new Date().toLocaleDateString()} meds={s.meds}
+      allergies="Penicillin (sample data)"
+      currentMeds="Metformin 1000 mg twice daily (sample data)" />
     </SectionLayout></>);
 }
 
@@ -503,7 +663,8 @@ function Lab({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => voi
             <h3 className="font-semibold">Deliver result: {request.test} for Sara Sample</h3>
             <p className="text-xs text-baby">sample data, status {request.status}</p>
             <label className="block text-sm">Result value (%)<input className="input mt-1" inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} /></label>
-            <p className="text-sm text-sky2-200">Reference: below 5.7%</p>
+            <p className="text-sm text-sky2-200">Unit % and reference below 5.7% prefilled for HbA1c.{' '}
+              <FlagChip value={value} reference="below 5.7%" /></p>
             <label className="block text-sm">Report file (optional)<input type="file" className="block mt-1 text-sm" onChange={e => setFile(e.target.files?.[0]?.name ?? '')} /></label>
             {file && <p className="text-sm">Report: {file}</p>}
             <button className="btn" onClick={() => {
@@ -523,7 +684,7 @@ function Lab({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => voi
           <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <b>{request.test}</b><span className="text-2xl font-bold text-sky2-300">{s.result.value}%</span></div>
-            <p className="text-sm text-sky2-200">Sara Sample, issued {when(s.result.issuedAt)}, Sample Lab</p>
+            <p><IssuedBy lab="Sample Lab" at={s.result.issuedAt} /></p>
             <p className="text-sm">Reference: below 5.7%</p>
             <p className="text-xs text-baby">sample data, in patient record</p></div></>
         : <p className="text-sm text-sky2-200">Nothing delivered yet. Results you deliver are listed here in one place.</p>}
@@ -543,6 +704,11 @@ function Lab({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => voi
 
 function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => void; say: (m: string) => void }) {
   const [section, setSection] = useState('record');
+  const t = PATIENT_STRINGS.en;
+  const [demoAllergies, setDemoAllergies] = useState('Penicillin (sample data)');
+  const [demoMeds, setDemoMeds] = useState('Metformin 1000 mg twice daily (sample data)');
+  const [demoCorrection, setDemoCorrection] = useState('');
+  const [demoCorrections, setDemoCorrections] = useState<string[]>([]);
   const [qr, setQr] = useState(''); const [hours, setHours] = useState(24);
   const makeShare = async () => {
     const token = Math.random().toString(36).slice(2, 12);
@@ -558,6 +724,7 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
       { id: 'results', label: 'My Results', badge: s.result ? 1 : 0 },
       { id: 'prescriptions', label: 'My Prescriptions', badge: s.visit.status === 'signed' && s.meds.length ? 1 : 0 },
       { id: 'doctors', label: 'My Doctors', badge: 1 },
+      { id: 'emergency', label: 'Emergency Card' },
       { id: 'sharing', label: 'Sharing', badge: s.share ? 1 : 0 },
     ]}>
     {section === 'record' && <div className="card space-y-3"><h3 className="font-semibold">Timeline: Sara Sample</h3>
@@ -574,23 +741,72 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
         ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <b>HbA1c</b><span className="text-2xl font-bold text-sky2-300">{s.result.value}%</span></div>
-            <p className="text-sm text-sky2-200">Issued {when(s.result.issuedAt)}, Sample Lab</p>
-            <p className="text-sm">Reference: below 5.7%</p>
+            <p><IssuedBy lab="Sample Lab" at={s.result.issuedAt} /></p>
+            <p className="text-sm">Reference: below 5.7%{' '}
+              <FlagChip value={s.result.value} reference="below 5.7%" /></p>
             <p className="text-xs text-baby">sample data</p></div>
         : <p className="text-sm text-sky2-200">No results yet. Lab results delivered to your record appear here.</p>}
       </div></div>}
-    {section === 'prescriptions' && <div className="card space-y-3"><h3 className="font-semibold">My prescriptions</h3>
+    {section === 'prescriptions' && <div className="card space-y-3"><h3 className="font-semibold">{t.myPrescriptions}</h3>
       {s.visit.status === 'signed' && s.meds.length
         ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40 space-y-1">
             {s.meds.map((m, i) => <p key={i} className="text-sm"><b>{m.name}</b> {m.dose}, {m.frequency}</p>)}
             <p className="text-xs text-baby">Signed by the doctor, sample data</p></div>
         : <p className="text-sm text-sky2-200">No signed prescriptions yet.</p>}
     </div>}
-    {section === 'doctors' && <div className="card space-y-3"><h3 className="font-semibold">My doctors</h3>
-      <div className="rounded-xl px-4 py-3 border border-sky2-400/25">
-        <b>Dr Sample</b>
-        <span className="block text-xs text-baby mt-1">Sample Clinic, active consent, sample data</span></div>
+    {section === 'doctors' && <div className="card space-y-3"><h3 className="font-semibold">{t.doctorsConsent}</h3>
+      <div className="rounded-xl px-4 py-3 border border-sky2-400/25 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <b>Dr Sample</b>
+          <span className={s.consent ? 'flag-chip is-inside' : 'status-chip'}>
+            {s.consent ? '✓ Active consent' : 'No consent'}</span>
+        </div>
+        <span className="block text-xs text-baby">Sample Clinic, sample data</span>
+        <button type="button" className={s.consent ? 'btn-ghost text-sm' : 'btn text-sm'}
+          onClick={() => {
+            setS(p => ({ ...p, consent: !p.consent }));
+            say(s.consent ? 'Consent revoked for Dr Sample (demo).' : 'Consent granted to Dr Sample (demo).');
+          }}>{s.consent ? 'Revoke consent' : 'Grant consent'}</button>
+      </div>
       <p className="text-sm text-sky2-200">Only doctors with your active consent can see your record.</p>
+    </div>}
+    {section === 'record' && <div className="grid gap-5 lg:grid-cols-2 items-start">
+      <div className="card space-y-3">
+        <h3 className="font-semibold">Allergies and current medications</h3>
+        <label className="block text-sm">Allergies
+          <input className="input mt-1" value={demoAllergies} onChange={e => setDemoAllergies(e.target.value)} /></label>
+        <label className="block text-sm">Current medications
+          <input className="input mt-1" value={demoMeds} onChange={e => setDemoMeds(e.target.value)} /></label>
+        <button type="button" className="btn text-sm"
+          onClick={() => say('Health details saved (demo). They print on prescriptions.')}>
+          Save health details</button>
+        <p className="text-sm"><b>Medication reminders:</b>{' '}
+          {s.meds.length ? s.meds.map(m => `${m.name} ${m.dose}, ${m.frequency}`).join('; ')
+            : 'From your latest signed prescription, display only.'}</p>
+      </div>
+      <div className="card space-y-3">
+        <h3 className="font-semibold">There is an error in my data</h3>
+        <label className="block text-sm">What should it say?
+          <textarea className="input mt-1" rows={3} value={demoCorrection}
+            onChange={e => setDemoCorrection(e.target.value)} /></label>
+        <button type="button" className="btn text-sm" onClick={() => {
+          if (demoCorrection.trim().length < 5) { say('Describe the error first.'); return; }
+          setDemoCorrections([demoCorrection.trim(), ...demoCorrections]);
+          setDemoCorrection('');
+          say('Correction request sent (demo). The admin sees it in the correction log.');
+        }}>There is an error in my data</button>
+        {demoCorrections.map((c, i) => <p key={i} className="text-sm">{c}
+          <span className="block text-xs text-baby">open, demo</span></p>)}
+      </div>
+    </div>}
+    {section === 'emergency' && <div className="card space-y-3">
+      <h3 className="font-semibold">Emergency Card: Sara Sample</h3>
+      <p className="text-sm"><b>Allergies:</b> {demoAllergies || 'None recorded'}</p>
+      <p className="text-sm"><b>Current medications:</b> {demoMeds || 'None recorded'}</p>
+      <p className="text-sm"><b>Doctor:</b> Dr Sample, Sample Clinic</p>
+      <button type="button" className="btn text-sm" onClick={() => setSection('sharing')}>
+        Create QR share</button>
+      <p className="text-xs text-baby">sample data. Show this card with your QR share in an emergency.</p>
     </div>}
     {section === 'sharing' && <div className="space-y-5">
       <StatStrip stats={[
@@ -598,7 +814,7 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
         { label: 'Views logged', value: s.accessLog.length },
         { label: 'Doctors with consent', value: 1 },
       ]} />
-      <div className="card space-y-3"><h3 className="font-semibold">Share my record</h3>
+      <div className="card space-y-3"><h3 className="font-semibold">{t.shareTitle}</h3>
       <div className="flex gap-2">{[1, 24, 168].map(h =>
         <button key={h} className={hours === h ? 'btn' : 'btn-ghost'} onClick={() => setHours(h)}>{h === 168 ? '7 days' : `${h}h`}</button>)}</div>
       <button className="btn" onClick={makeShare}>Create QR share</button>
@@ -607,12 +823,16 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
         <p className="text-xs text-baby">Expires {new Date(s.share.expiresAt).toLocaleString()}</p>
         <button className="btn-ghost" onClick={() => setS(p => ({ ...p, accessLog: [...p.accessLog, `Viewed via share, ${new Date().toLocaleTimeString()}`] }))}>
           Simulate a view (demo)</button></div>}
-      <div><b className="text-sm">Access log</b>
+      <div><b className="text-sm">{t.accessLog}</b>
         {s.accessLog.length
           ? s.accessLog.map((a, i) => <p key={i} className="text-sm">{a}</p>)
           : <p className="text-sm text-sky2-200">No accesses logged yet.</p>}</div>
       </div></div>}
-    </SectionLayout></>);
+    </SectionLayout>
+    <PrescriptionSheet clinic="Sample Clinic" doctor="Dr Sample" patient="Sara Sample"
+      date={new Date().toLocaleDateString()} meds={s.meds}
+      allergies={demoAllergies} currentMeds={demoMeds} />
+  </>);
 }
 
 // ---------------- Live (Supabase) screens ----------------
@@ -706,7 +926,7 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
   const [search, setSearch] = useState('');
   const [resultPatient, setResultPatient] = useState('all');
   const [resultSearch, setResultSearch] = useState('');
-  const [consent, setConsent] = useState(false);
+  const [visitConsent, setVisitConsent] = useState<'undecided' | 'granted' | 'refused'>('undecided');
   const [recording, setRecording] = useState(false); const [secs, setSecs] = useState(0);
   const [transcript, setTranscript] = useState(''); const [note, setNote] = useState('');
   const [meds, setMeds] = useState<Med[]>([]); const [labTest, setLabTest] = useState('HbA1c');
@@ -717,10 +937,30 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
   const patient = sel ?? patients.data?.[0] ?? null;
   const shown = (patients.data ?? []).filter(p =>
     p.full_name.toLowerCase().includes(search.trim().toLowerCase()));
+  const draftKey = (patientId: string) => `medlink-draft-${profile.id}-${patientId}`;
   const pick = (p: PatientRow) => {
-    setSel(p); setDone(false); setConsent(false);
+    setSel(p); setDone(false); setVisitConsent('undecided');
+    // Restore an autosaved unsigned draft for this patient, if one exists.
+    try {
+      const saved = JSON.parse(localStorage.getItem(draftKey(p.id)) ?? 'null') as
+        { transcript: string; note: string; meds: Med[]; labTest: string } | null;
+      if (saved?.transcript) {
+        setTranscript(saved.transcript); setNote(saved.note);
+        setMeds(saved.meds); setLabTest(saved.labTest);
+        say(`Restored your autosaved draft for ${p.full_name}. It is not signed or sent.`);
+        return;
+      }
+    } catch { /* storage unavailable */ }
     setTranscript(''); setNote(''); setMeds([]); setLabTest('HbA1c');
   };
+  useEffect(() => {
+    if (!patient || !transcript || done) return;
+    try {
+      localStorage.setItem(draftKey(patient.id),
+        JSON.stringify({ transcript, note, meds, labTest }));
+    } catch { /* storage unavailable */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patient?.id, transcript, note, meds, labTest, done]);
   const startRec = async () => {
     try { stream.current = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { /* simulated */ }
     setSecs(0); setRecording(true);
@@ -733,14 +973,17 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
   };
   const sign = async () => {
     if (!patient) return;
-    if (!consent) { say('Patient consent is required before signing.'); return; }
+    if (visitConsent === 'undecided') { say('Ask the patient for consent for this visit first, granted or refused.'); return; }
     if (!note.trim()) { say('The visit note is empty. Edit the draft before signing.'); return; }
     if (!labTest.trim()) { say('Enter the lab test to request, or it cannot be sent to the lab.'); return; }
     setBusy(true);
     try {
       const doctorRowId = await myDoctorRowId(profile.id);
-      await signAndSendVisit({ doctorRowId, patientId: patient.id, transcript, note: note.trim(), meds, labTest: labTest.trim() });
+      await signAndSendVisit({ doctorRowId, patientId: patient.id,
+        transcript: visitConsent === 'refused' ? 'Manual entry. Patient refused recording for this visit.' : transcript,
+        note: note.trim(), meds, labTest: labTest.trim() });
       setDone(true); results.reload(); overview.reload();
+      try { localStorage.removeItem(draftKey(patient.id)); } catch { /* ignore */ }
       say(`Signed and sent to the lab for ${patient.full_name}. Nothing is sent unsigned.`);
     } catch (e) { say(readable(e instanceof Error ? e.message : 'Sign failed')); }
     finally { setBusy(false); }
@@ -772,13 +1015,36 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
     <button type="button" className="btn-ghost text-sm" onClick={() => setSection('patients')}>
       Go to My Patients</button></div>;
   return (<>
-    <h2 className="text-2xl font-bold">Doctor dashboard</h2>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-2xl font-bold">Doctor dashboard</h2>
+      <WorkspaceTools scope="doctor workspace"
+        searchItems={[
+          ...(patients.data ?? []).map(p => ({
+            id: `patient-${p.id}`, label: p.full_name, hint: 'Patient, open record',
+            run: () => { pick(p); setSection('record'); },
+          })),
+          ...(results.data ?? []).map(r => ({
+            id: `result-${r.id}`,
+            label: `${r.lab_requests?.test_name ?? 'Result'} ${r.value}${r.unit ?? ''}`,
+            hint: `Result, ${r.patients?.full_name ?? 'patient'}`,
+            run: () => { setResultPatient(r.patient_id); setSection('results'); },
+          })),
+        ]}
+        notices={(results.data ?? []).slice(0, 8).map(r => ({
+          id: `delivered-${r.id}`,
+          text: `${r.lab_requests?.test_name ?? 'Result'} ${r.value}${r.unit ?? ''} delivered for ${r.patients?.full_name ?? 'a patient'}`,
+          at: r.issued_at,
+          run: () => { setResultPatient(r.patient_id); setSection('results'); },
+        }))} />
+    </div>
     <SectionLayout label="Doctor sections" active={section} onSelect={setSection}
       context={<>Doctor workspace{patient
         ? <>, selected patient <b>{patient.full_name}</b></> : ''}, sample data</>} sections={[
       { id: 'patients', label: 'My Patients', badge: patients.data?.length ?? 0 },
       { id: 'record', label: 'Patient Record' },
       { id: 'results', label: 'Results', badge: results.data?.length ?? 0 },
+      { id: 'inbox', label: 'New Results Inbox', badge: (results.data ?? [])
+          .filter(r => Date.now() - +new Date(r.issued_at) < 7 * 86400_000).length },
       { id: 'visit', label: 'New Visit' },
     ]}>
     {section === 'patients' && <>
@@ -802,7 +1068,7 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
         aria-label="Search my patients" value={search} onChange={e => setSearch(e.target.value)} />
       {patients.data === null && (patients.error
         ? <LoadError message={patients.error} onRetry={patients.reload} />
-        : <p className="text-sm text-sky2-200">Loading…</p>)}
+        : <Skeleton label="Loading my patients" />)}
       {patients.data?.length === 0 && <p className="text-sm text-sky2-200">
         No consented patients visible. A record appears only with active patient consent.</p>}
       {patients.data !== null && patients.data.length > 0 && shown.length === 0 &&
@@ -876,32 +1142,102 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
       {resultGroups.map(g => <div key={g.id} className="space-y-2">
         <h4 className="font-semibold">{g.name}
           <span className="ml-2 text-xs text-baby">{g.rows.length} result{g.rows.length === 1 ? '' : 's'}, sample data</span></h4>
-        {g.rows.map(r => <ResultCard key={r.id} result={r} patientName={g.name} />)}
+        {g.rows.map(r => <ResultCard key={r.id} result={r} patientName={g.name} previous={previousOf(results.data ?? [], r)} />)}
       </div>)}
       </div></div>}
+    {section === 'inbox' && <div className="card space-y-3">
+      <h3 className="font-semibold">New results inbox</h3>
+      <p className="text-sm text-sky2-200">Results delivered in the last 7 days for your consented patients.</p>
+      {(results.data ?? []).filter(r => Date.now() - +new Date(r.issued_at) < 7 * 86400_000).length === 0 &&
+        <p className="text-sm text-sky2-200">No new results this week. Delivered results land here and in Results.</p>}
+      {(results.data ?? [])
+        .filter(r => Date.now() - +new Date(r.issued_at) < 7 * 86400_000)
+        .map(r => <ResultCard key={r.id} result={r} previous={previousOf(results.data ?? [], r)} />)}
+    </div>}
     {section === 'visit' && (patient ? <div className="card space-y-3"><h3 className="font-semibold">New visit: {patient.full_name}</h3>
-      <label className="flex gap-2 items-center"><input type="checkbox" checked={consent}
-        onChange={e => setConsent(e.target.checked)} /> Patient consents to recording and record access</label>
-      {!recording
-        ? <button className="btn" disabled={!consent || done} onClick={startRec}>● Record visit</button>
+      <div className="rounded-xl px-4 py-3 border border-sky2-400/25 space-y-1">
+        <p className="text-sm"><b>Allergies:</b> {patient.allergies?.trim() || 'None recorded, ask the patient'}</p>
+        <p className="text-sm"><b>Current medications:</b> {patient.current_medications?.trim() || 'None recorded'}</p>
+      </div>
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-semibold">Consent for this visit</legend>
+        <p className="text-sm text-sky2-200">Ask before every visit. The answer is recorded in the
+          patient access log. If refused, write the visit manually, no recording.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" aria-pressed={visitConsent === 'granted'}
+            className={visitConsent === 'granted' ? 'btn text-sm' : 'btn-ghost text-sm'}
+            onClick={async () => {
+              setVisitConsent('granted');
+              try { await logVisitConsent(patient.id, profile.display_name, true); say('Consent granted for this visit, recorded in the access log.'); }
+              catch { say('Consent granted. Access log entry needs migration 0010, not recorded yet.'); }
+            }}>Patient consents to recording</button>
+          <button type="button" aria-pressed={visitConsent === 'refused'}
+            className={visitConsent === 'refused' ? 'btn text-sm' : 'btn-ghost text-sm'}
+            onClick={async () => {
+              setVisitConsent('refused');
+              setTranscript('Manual entry');
+              try { await logVisitConsent(patient.id, profile.display_name, false); say('Recording refused, recorded in the access log. Write the visit manually below.'); }
+              catch { say('Recording refused. Access log entry needs migration 0010. Write the visit manually below.'); }
+            }}>Patient refused, write manually</button>
+        </div>
+      </fieldset>
+      {visitConsent === 'granted' && (!recording
+        ? <button className="btn" disabled={done} onClick={startRec}>● Record visit</button>
         : <div className="flex items-center gap-3"><span className="text-red-400 animate-pulse">●</span>
             <span>{String(Math.floor(secs / 60)).padStart(2, '0')}:{String(secs % 60).padStart(2, '0')}</span>
             <span className="flex gap-1 items-end h-6">{[0, 1, 2, 3, 4, 5].map(i =>
               <span key={i} className="wave-bar w-1.5 bg-sky2-400 rounded" style={{ height: 18, animationDelay: `${i * 0.12}s` }} />)}</span>
-            <button className="btn" onClick={stopRec}>Stop &amp; transcribe</button></div>}
-      {transcript && <><p className="text-sm"><b>Transcript:</b> {transcript}</p>
+            <button className="btn" onClick={stopRec}>Stop &amp; transcribe</button></div>)}
+      {transcript && <>{visitConsent === 'refused'
+        ? <p className="text-sm"><b>Manual entry.</b> No recording was made for this visit.</p>
+        : <p className="text-sm"><b>Transcript:</b> {transcript}</p>}
         <label className="block text-sm">AI draft note (edit before signing)
           <textarea className="input mt-1" rows={3} value={note} onChange={e => setNote(e.target.value)} /></label>
+        <p className="text-xs text-baby">{note.trim().length} characters
+          {note.trim().length < 20 ? ', a signed note should say what was found and what happens next.' : ', ready to review and sign.'}</p>
         <div><b className="text-sm">Prescription draft</b>
-          {meds.map((m, i) => <p key={i} className="text-sm">{m.name} {m.dose}, {m.frequency}
-            <button className="ml-2 text-sky2-300" onClick={() => setMeds(meds.filter((_, j) => j !== i))}>remove</button></p>)}
+          {meds.map((m, i) => <div key={i} className="flex flex-wrap gap-2 mt-2">
+            <input className="input" aria-label={`Medicine ${i + 1} name`} value={m.name}
+              onChange={e => setMeds(meds.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+            <input className="input" aria-label={`Medicine ${i + 1} dose`} value={m.dose}
+              onChange={e => setMeds(meds.map((x, j) => j === i ? { ...x, dose: e.target.value } : x))} />
+            <input className="input" aria-label={`Medicine ${i + 1} frequency`} value={m.frequency}
+              onChange={e => setMeds(meds.map((x, j) => j === i ? { ...x, frequency: e.target.value } : x))} />
+            <button type="button" className="btn-ghost text-sm"
+              onClick={() => setMeds(meds.filter((_, j) => j !== i))}>Remove</button>
+          </div>)}
+          <p className="text-xs mt-1 text-baby">Draft autosaves on this device until you sign.
+            Check every medicine name and dose before signing.</p>
           <div className="flex flex-wrap gap-2 mt-2">
             <input className="input" placeholder="Medicine" value={newMed.name} onChange={e => setNewMed({ ...newMed, name: e.target.value })} />
             <input className="input" placeholder="Dose" value={newMed.dose} onChange={e => setNewMed({ ...newMed, dose: e.target.value })} />
             <input className="input" placeholder="Frequency" value={newMed.frequency} onChange={e => setNewMed({ ...newMed, frequency: e.target.value })} />
             <button className="btn-ghost" onClick={() => newMed.name && setMeds([...meds, newMed])}>Add</button></div></div>
-        <label className="block text-sm">Lab request
-          <input className="input mt-1" value={labTest} onChange={e => setLabTest(e.target.value)} /></label>
+        <div>
+          <span className="text-sm font-medium">Lab request, quick pick</span>
+          <div className="chip-row mt-1">
+            {LAB_CATALOG.map(c => <button key={c.test} type="button"
+              className={labTest === c.test ? 'btn text-sm' : 'btn-ghost text-sm'}
+              aria-pressed={labTest === c.test}
+              onClick={() => setLabTest(c.test)}>{c.test}</button>)}
+          </div>
+          <label className="block text-sm mt-2">Or type a test
+            <input className="input mt-1" value={labTest} onChange={e => setLabTest(e.target.value)} /></label>
+          {!labTest.trim() && <p className="text-xs mt-1" style={{ color: 'var(--danger)' }}>
+            A lab test is required before signing, so the lab receives a clear request.</p>}
+        </div>
+        {(() => {
+          const last = (results.data ?? [])
+            .filter(r => r.patient_id === patient.id
+              && (r.lab_requests?.test_name ?? '').toLowerCase() === labTest.trim().toLowerCase())
+            .sort((a, b) => +new Date(b.issued_at) - +new Date(a.issued_at))[0];
+          const recent = last && Date.now() - +new Date(last.issued_at) < 90 * 86400_000;
+          return recent ? <p className="text-sm rounded-xl px-3 py-2 border" role="alert"
+            style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>
+            Possible duplicate test: {labTest} was already delivered for {patient.full_name} on{' '}
+            {when(last.issued_at)} with value {last.value}{last.unit ?? ''} ({last.labs?.name ?? 'lab'}).
+            Ordering again may repeat a test. You can still proceed if it is needed.</p> : null;
+        })()}
         <SignaturePad />
         <button className="btn" onClick={sign} disabled={busy || done}>
           {done ? 'Signed, sent to lab' : busy ? 'Signing…' : 'Sign & send'}</button>
@@ -910,13 +1246,18 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
           <p className="text-sm">✓ Signed and sent to the lab for {patient.full_name}. The signed visit is in the
             Patient Record section; the lab result will appear there and in Results when delivered.</p>
           <button type="button" className="btn-ghost text-sm" onClick={() => {
-            setDone(false); setConsent(false); setTranscript(''); setNote(''); setMeds([]); setLabTest('HbA1c');
+            setDone(false); setVisitConsent('undecided'); setTranscript(''); setNote(''); setMeds([]); setLabTest('HbA1c');
           }}>Start another visit</button>
           <button type="button" className="btn-ghost text-sm ml-2"
             onClick={() => setSection('record')}>View patient record</button>
+          <button type="button" className="btn-ghost text-sm ml-2" onClick={printSheet}>
+            Print prescription</button>
         </div>}</>}
     </div> : noPatient)}
     </SectionLayout>
+    {patient && <PrescriptionSheet clinic="Sample Clinic" doctor={profile.display_name}
+      patient={patient.full_name} date={new Date().toLocaleDateString()}
+      meds={meds} allergies={patient.allergies} currentMeds={patient.current_medications} />}
   </>);
 }
 
@@ -928,6 +1269,10 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
   const [patientSearch, setPatientSearch] = useState('');
   const [selId, setSelId] = useState<string | null>(null);
   const [value, setValue] = useState('8.1'); const [file, setFile] = useState('');
+  const [unit, setUnit] = useState('%');
+  const [reference, setReference] = useState('below 5.7%');
+  const [queueSearch, setQueueSearch] = useState('');
+  const [queueSort, setQueueSort] = useState<'oldest' | 'newest'>('oldest');
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     patientName: string; test: string; value: string; unit: string; at: string;
@@ -954,6 +1299,12 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
     reqs.data?.find(r => r.id === selId) ?? pending[0] ?? doneReqs[0] ?? null;
   const selResult: LabResultRow | undefined =
     delivered.data?.find(r => r.request_id === sel?.id);
+  useEffect(() => {
+    const c = sel ? catalogFor(sel.test_name) : undefined;
+    setUnit(c?.unit ?? '');
+    setReference(c?.reference ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel?.id]);
   const refreshAll = () => { reqs.reload(); delivered.reload(); };
   const deliver = async () => {
     if (!sel || !profile.lab_id) { say('This lab account has no lab assigned in its profile.'); return; }
@@ -962,17 +1313,17 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
     setBusy(true);
     try {
       const { statusUpdated, result } = await deliverResult({
-        request: sel, labId: profile.lab_id, value: value.trim(), unit: '%',
-        referenceRange: 'below 5.7%', reportPath: file || null,
+        request: sel, labId: profile.lab_id, value: value.trim(), unit: unit.trim(),
+        referenceRange: reference.trim(), reportPath: file || null,
       });
       setConfirmation({
         patientName, test: sel.test_name,
-        value: result.value, unit: result.unit ?? '%', at: result.issued_at,
+        value: result.value, unit: result.unit ?? unit.trim(), at: result.issued_at,
       });
       setSelId(sel.id); setSection('delivered');
       say(statusUpdated
-        ? `Delivered ${sel.test_name} ${result.value}${result.unit ?? '%'} to ${patientName}, now visible in the patient record.`
-        : `Delivered ${sel.test_name} ${result.value}${result.unit ?? '%'} to ${patientName}, visible in the patient record. Request status could not flip yet (needs migration 0005).`);
+        ? `Delivered ${sel.test_name} ${result.value}${result.unit ?? unit.trim()} to ${patientName}, now visible in the patient record.`
+        : `Delivered ${sel.test_name} ${result.value}${result.unit ?? unit.trim()} to ${patientName}, visible in the patient record. Request status could not flip yet (needs migration 0005).`);
       refreshAll();
     } catch (e) { say(readable(e instanceof Error ? e.message : 'Deliver failed')); }
     finally { setBusy(false); }
@@ -983,13 +1334,29 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
         ? 'bg-navy-700 ring-2 ring-sky2-400 border-sky2-400' : 'border-sky2-400/25 hover:bg-navy-700/60'}`}>
       <b>{r.test_name}</b> for {r.patients?.full_name ?? 'patient (sample data)'}
       <span className="text-xs text-baby">, {r.status}, {when(r.created_at)}</span>
-      {r.status !== 'delivered' && <> <span className="queue-age">{ageLabel(r.created_at)}</span></>}
+      {r.status !== 'delivered' && <> <span className="queue-age">{ageLabel(r.created_at)}</span>
+        {Date.now() - +new Date(r.created_at) > 24 * 3600_000 &&
+          <> <span className="sla-chip">Over 24h, deliver soon</span></>}</>}
     </button>);
   return (<>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-2xl font-bold">Lab</h2>
-      <button type="button" className="btn-ghost text-sm"
-        onClick={() => { refreshAll(); say('Lab sections refreshed.'); }}>Refresh</button>
+      <div className="flex flex-wrap gap-2">
+        <WorkspaceTools scope="lab workspace"
+          searchItems={(reqs.data ?? []).map(r => ({
+            id: `req-${r.id}`, label: `${r.test_name}, ${r.patients?.full_name ?? 'patient'}`,
+            hint: `Request, ${r.status}`,
+            run: () => { setSelId(r.id); setSection(r.status === 'delivered' ? 'delivered' : 'pending'); },
+          }))}
+          notices={allPending.slice(0, 8).map(r => ({
+            id: `pending-${r.id}`,
+            text: `Pending: ${r.test_name} for ${r.patients?.full_name ?? 'a patient'}`,
+            at: r.created_at,
+            run: () => { setSelId(r.id); setSection('pending'); },
+          }))} />
+        <button type="button" className="btn-ghost text-sm"
+          onClick={() => { refreshAll(); say('Lab sections refreshed.'); }}>Refresh</button>
+      </div>
     </div>
     <SectionLayout label="Lab sections" active={section} onSelect={setSection}
       context={<>Lab workspace, <b>{allPending.length} pending</b>,{' '}
@@ -1026,20 +1393,52 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
     </div>}
     {section === 'pending' && <div className="card space-y-2">
       <h3 className="font-semibold">Pending requests ({pending.length})</h3>
+      <div className="flex flex-wrap gap-2">
+        <label className="text-sm flex-1 min-w-44">Filter queue
+          <input className="input mt-1" type="search" placeholder="Test or patient…"
+            value={queueSearch} onChange={e => setQueueSearch(e.target.value)} /></label>
+        <label className="text-sm">Order
+          <select className="input mt-1" value={queueSort}
+            onChange={e => setQueueSort(e.target.value as 'oldest' | 'newest')}>
+            <option value="oldest">Oldest first</option>
+            <option value="newest">Newest first</option>
+          </select></label>
+      </div>
       {reqs.data === null && (reqs.error
         ? <LoadError message={reqs.error} onRetry={refreshAll} />
         : <p className="text-sm text-sky2-200">Loading…</p>)}
       {reqs.data !== null && pending.length === 0 && <p className="text-sm text-sky2-200">
         No pending requests. Signed requests sent to this lab appear here live;
         delivered ones move to Delivered Results.</p>}
-      {pending.map(row)}
+      {pending
+        .filter(r => `${r.test_name} ${r.patients?.full_name ?? ''}`
+          .toLowerCase().includes(queueSearch.trim().toLowerCase()))
+        .sort((a, b) => queueSort === 'oldest'
+          ? +new Date(a.created_at) - +new Date(b.created_at)
+          : +new Date(b.created_at) - +new Date(a.created_at))
+        .map(row)}
+      {pending.length > 0 && pending.filter(r =>
+        `${r.test_name} ${r.patients?.full_name ?? ''}`
+          .toLowerCase().includes(queueSearch.trim().toLowerCase())).length === 0 &&
+        <p className="text-sm text-sky2-200">No pending requests match “{queueSearch}”.</p>}
     </div>}
     {section === 'pending' && sel && sel.status !== 'delivered' && <div className="card space-y-3">
       <h3 className="font-semibold">Deliver result: {sel.test_name} for {sel.patients?.full_name ?? 'patient (sample data)'}</h3>
       <p className="text-xs text-baby">sample data, status {sel.status}</p>
-      <label className="block text-sm">Result value (%)<input className="input mt-1" inputMode="decimal" value={value}
-        onChange={e => setValue(e.target.value)} /></label>
-      <p className="text-sm text-sky2-200">Reference: below 5.7%</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label className="block text-sm">Result value<input className="input mt-1" inputMode="decimal" value={value}
+          onChange={e => setValue(e.target.value)} /></label>
+        <label className="block text-sm">Unit<input className="input mt-1" value={unit}
+          placeholder="%, mg/dL…" onChange={e => setUnit(e.target.value)} /></label>
+        <label className="block text-sm">Reference range<input className="input mt-1" value={reference}
+          placeholder="below 5.7%" onChange={e => setReference(e.target.value)} /></label>
+      </div>
+      <p className="text-sm text-sky2-200">
+        {catalogFor(sel.test_name)
+          ? `Unit and reference prefilled for ${sel.test_name}. Edit them if this lab reports differently.`
+          : 'No catalog entry for this test, so enter the unit and reference this lab uses.'}
+        {value.trim() && reference.trim() && <> {' '}<FlagChip value={value} reference={reference} /></>}
+      </p>
       <label className="block text-sm">Report file (optional)<input type="file" className="block mt-1 text-sm" onChange={e => setFile(e.target.files?.[0]?.name ?? '')} /></label>
       {file && <p className="text-sm">Report: {file}</p>}
       <button className="btn" disabled={busy} onClick={deliver}>
@@ -1079,7 +1478,9 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
             ? 'bg-navy-700 ring-2 ring-sky2-400 border-sky2-400' : 'border-sky2-400/25 hover:bg-navy-700/60'}`}>
           ✓ <b>{r.test_name}</b> for {r.patients?.full_name ?? res?.patients?.full_name ?? 'patient (sample data)'}
           {res && <span>: <b className="text-sky2-300">{res.value}{res.unit ?? ''}</b></span>}
-          <span className="text-xs text-baby">, delivered{res ? ` ${when(res.issued_at)}` : ''}, in patient record</span>
+          <span className="text-xs text-baby">, delivered{res ? ` ${when(res.issued_at)}` : ''}, in patient record
+            {res && turnaroundLabel(r.created_at, res.issued_at)
+              ? `, ${turnaroundLabel(r.created_at, res.issued_at)}` : ''}</span>
         </button>;
       })}
     </div>}
@@ -1137,6 +1538,29 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
     say, [me.data?.id]);
   const doctors = useLoad(
     () => me.data ? myDoctors(me.data.id) : Promise.resolve([]), say, [me.data?.id]);
+  const consents = useLoad(
+    () => me.data ? myConsents(me.data.id) : Promise.resolve([]), say, [me.data?.id]);
+  const directory = useLoad(doctorDirectory, say);
+  const [confirm, setConfirm] = useState<{
+    title: string; body: string; label: string; run: () => Promise<void>;
+  } | null>(null);
+  const [lang, setLang] = useState<PatientLang>(() =>
+    (localStorage.getItem('medlink-patient-lang') as PatientLang) || 'en');
+  const t = PATIENT_STRINGS[lang];
+  const [allergies, setAllergies] = useState('');
+  const [currentMeds, setCurrentMeds] = useState('');
+  const [healthLoaded, setHealthLoaded] = useState(false);
+  useEffect(() => {
+    if (me.data && !healthLoaded) {
+      setAllergies(me.data.allergies ?? '');
+      setCurrentMeds(me.data.current_medications ?? '');
+      setHealthLoaded(true);
+    }
+  }, [me.data, healthLoaded]);
+  const corrections = useLoad(
+    () => me.data ? myCorrections(me.data.id) : Promise.resolve([]), say, [me.data?.id]);
+  const [correctionField, setCorrectionField] = useState('Record');
+  const [correctionMsg, setCorrectionMsg] = useState('');
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   useEffect(() => { if (record.data && me.data) setUpdatedAt(new Date()); }, [record.data, me.data]);
   useEffect(() => {
@@ -1178,36 +1602,181 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
         ? <LoadError message={record.error} onRetry={record.reload} />
         : <p className="text-sm text-sky2-200">Loading…</p>)
     : null;
-  return (<><h2 className="text-2xl font-bold">My record: {me.data.full_name}</h2>
+  const completeness = [
+    { label: t.allergies, done: !!allergies.trim() },
+    { label: t.currentMeds, done: !!currentMeds.trim() },
+    { label: t.results, done: (record.data?.results.length ?? 0) > 0 },
+    { label: t.prescriptions, done: (record.data?.prescriptions.length ?? 0) > 0 },
+    { label: t.doctors, done: (doctors.data?.length ?? 0) > 0 },
+  ];
+  const completePct = Math.round(
+    completeness.filter(c => c.done).length / completeness.length * 100);
+  const latestRx = record.data?.prescriptions[0];
+  return (<div dir={lang === 'ar' ? 'rtl' : 'ltr'} lang={lang}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-2xl font-bold">{t.record}: {me.data.full_name}</h2>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn-ghost text-sm"
+          aria-pressed={lang === 'ar'}
+          onClick={() => {
+            const next = lang === 'ar' ? 'en' : 'ar';
+            setLang(next);
+            try { localStorage.setItem('medlink-patient-lang', next); } catch { /* ignore */ }
+          }}>{lang === 'ar' ? 'English' : 'العربية'}</button>
+      <WorkspaceTools scope="my record"
+        searchItems={[
+          ...(record.data?.results ?? []).map(r => ({
+            id: `my-result-${r.id}`,
+            label: `${r.lab_requests?.test_name ?? 'Result'} ${r.value}${r.unit ?? ''}`,
+            hint: 'My result', run: () => setSection('results'),
+          })),
+          ...(doctors.data ?? []).map(c => ({
+            id: `my-doctor-${c.id}`, label: c.doctors?.full_name ?? 'Doctor',
+            hint: 'Doctor with my consent', run: () => setSection('doctors'),
+          })),
+          { id: 'go-sharing', label: 'Share my record', hint: 'QR share with expiry',
+            run: () => setSection('sharing') },
+        ]}
+        notices={[
+          ...(record.data?.results ?? []).slice(0, 6).map(r => ({
+            id: `my-delivered-${r.id}`,
+            text: `${r.lab_requests?.test_name ?? 'Result'} ${r.value}${r.unit ?? ''} delivered to your record`,
+            at: r.issued_at, run: () => setSection('results'),
+          })),
+          ...(log.data ?? []).slice(0, 4).map(a => ({
+            id: `access-${a.id}`, text: `Record access: ${a.actor}, ${a.action}`,
+            at: a.created_at, run: () => setSection('sharing'),
+          })),
+        ]} />
+      </div>
+    </div>
     <SectionLayout label="Patient sections" active={section} onSelect={setSection}
       context={<>Your record, <b>{me.data.full_name}</b>. You control consent and sharing, sample data</>} sections={[
-      { id: 'record', label: 'My Record', badge: record.data
+      { id: 'record', label: t.record, badge: record.data
         ? record.data.visits.length + record.data.results.length : 0 },
-      { id: 'results', label: 'My Results', badge: record.data?.results.length ?? 0 },
-      { id: 'prescriptions', label: 'My Prescriptions', badge: record.data?.prescriptions.length ?? 0 },
-      { id: 'doctors', label: 'My Doctors', badge: doctors.data?.length ?? 0 },
-      { id: 'sharing', label: 'Sharing', badge: (shares.data ?? [])
+      { id: 'results', label: t.results, badge: record.data?.results.length ?? 0 },
+      { id: 'prescriptions', label: t.prescriptions, badge: record.data?.prescriptions.length ?? 0 },
+      { id: 'doctors', label: t.doctors, badge: doctors.data?.length ?? 0 },
+      { id: 'emergency', label: t.emergency },
+      { id: 'sharing', label: t.sharing, badge: (shares.data ?? [])
         .filter(sh => !sh.revoked_at && +new Date(sh.expires_at) > Date.now()).length },
     ]}>
     {section === 'record' && <div className="card space-y-2">
-      <h3 className="font-semibold">Timeline: {me.data.full_name}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">{t.timeline}: {me.data.full_name}</h3>
+        <button type="button" className="btn-ghost text-sm" onClick={printSheet}>
+          {t.printSummary}</button>
+      </div>
       <p className="text-xs text-sky2-200">New lab results appear here automatically; use Refresh if you are waiting for one.</p>
       {recordBar}
       {recordState ?? (record.data && <TimelineList data={record.data} />)}
     </div>}
+    {section === 'record' && <div className="grid gap-5 lg:grid-cols-2 items-start">
+      <div className="card space-y-3">
+        <h3 className="font-semibold">{t.completeness}: {completePct}%</h3>
+        <span className="meter-track" role="img" aria-label={`${t.completeness} ${completePct}%`}>
+          <span className="meter-fill" style={{ width: `${completePct}%` }} /></span>
+        <ul className="text-sm space-y-1">
+          {completeness.map(c => <li key={c.label}>
+            {c.done ? '✓' : '○'} {c.label}{c.done ? '' : ', missing'}</li>)}
+        </ul>
+        <button type="button" className="btn-ghost text-sm" onClick={() => {
+          const blob = new Blob([JSON.stringify({
+            patient: me.data!.full_name, allergies, currentMedications: currentMeds,
+            visits: record.data?.visits ?? [], prescriptions: record.data?.prescriptions ?? [],
+            results: record.data?.results ?? [], sampleData: true,
+          }, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = 'medlink-my-record.json'; a.click();
+          URL.revokeObjectURL(url);
+          say('Record exported as JSON, sample data.');
+        }}>{t.exportRecord}</button>
+      </div>
+      <div className="card space-y-3">
+        <h3 className="font-semibold">{t.healthTitle}</h3>
+        <label className="block text-sm">{t.allergies}
+          <input className="input mt-1" value={allergies} placeholder="Penicillin, peanuts…"
+            onChange={e => setAllergies(e.target.value)} /></label>
+        <label className="block text-sm">{t.currentMeds}
+          <input className="input mt-1" value={currentMeds}
+            placeholder="Metformin 1000 mg twice daily…"
+            onChange={e => setCurrentMeds(e.target.value)} /></label>
+        <button type="button" className="btn text-sm" onClick={async () => {
+          try {
+            await updateMyHealth(me.data!.id, allergies, currentMeds);
+            say('Health details saved. Your doctor sees them with your consent, and they print on prescriptions.');
+          } catch (e) { say(readable(e instanceof Error ? e.message : 'Save failed')); }
+        }}>{t.saveHealth}</button>
+      </div>
+      <div className="card space-y-3">
+        <h3 className="font-semibold">{t.errorButton}</h3>
+        <label className="block text-sm">Where is the error?
+          <select className="input mt-1" value={correctionField}
+            onChange={e => setCorrectionField(e.target.value)}>
+            <option>Record</option><option>Result</option><option>Prescription</option>
+            <option>Name or date of birth</option><option>Allergies or medications</option>
+          </select></label>
+        <label className="block text-sm">What should it say?
+          <textarea className="input mt-1" rows={3} value={correctionMsg}
+            placeholder="Describe the error and the correct information"
+            onChange={e => setCorrectionMsg(e.target.value)} /></label>
+        <button type="button" className="btn text-sm" onClick={async () => {
+          if (correctionMsg.trim().length < 5) { say('Describe the error first, so the admin can fix the right thing.'); return; }
+          try {
+            await createCorrection(me.data!.id, correctionField, correctionMsg.trim());
+            setCorrectionMsg(''); corrections.reload();
+            say('Correction request sent. The admin sees it in the correction log.');
+          } catch (e) { say(readable(e instanceof Error ? e.message : 'Send failed')); }
+        }}>{t.errorButton}</button>
+        {(corrections.data ?? []).map(c => <p key={c.id} className="text-sm">
+          <b>{c.field_ref}</b>: {c.message}
+          <span className="block text-xs text-baby">{c.status}, {when(c.created_at)}</span></p>)}
+      </div>
+      <div className="card space-y-3">
+        <h3 className="font-semibold">{t.reminders}</h3>
+        {latestRx?.items.length
+          ? latestRx.items.map((m, i) => <p key={i} className="text-sm">
+              <b>{m.name}</b> {m.dose}, {m.frequency}</p>)
+          : <p className="text-sm text-sky2-200">{t.noPrescriptions}</p>}
+        <p className="text-xs text-baby">From your latest signed prescription, display only.
+          Follow your doctor instructions, not this list alone.</p>
+      </div>
+    </div>}
+    {section === 'emergency' && <div className="card space-y-3">
+      <h3 className="font-semibold">{t.emergency}: {me.data.full_name}</h3>
+      <p className="text-sm"><b>{t.allergies}:</b> {allergies.trim() || 'None recorded'}</p>
+      <p className="text-sm"><b>{t.currentMeds}:</b> {currentMeds.trim() || 'None recorded'}</p>
+      <p className="text-sm"><b>{t.doctors}:</b>{' '}
+        {(doctors.data ?? []).map(c => c.doctors?.full_name).filter(Boolean).join(', ') || 'None with consent'}</p>
+      <p className="text-sm"><b>{t.results}:</b>{' '}
+        {(record.data?.results ?? []).slice(0, 3)
+          .map(r => `${r.lab_requests?.test_name ?? 'Result'} ${r.value}${r.unit ?? ''}`)
+          .join(', ') || 'None yet'}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn text-sm" onClick={() => setSection('sharing')}>{t.createQr}</button>
+        <button type="button" className="btn-ghost text-sm" onClick={printSheet}>{t.printCard}</button>
+      </div>
+      <p className="text-xs text-baby">{t.sample}. Show this card with your QR share in an emergency.</p>
+    </div>}
     {section === 'results' && <div className="space-y-5">
       <PatientTrend results={record.data?.results ?? []} />
       <div className="card space-y-3">
-      <h3 className="font-semibold">My results ({record.data?.results.length ?? 0})</h3>
+      <h3 className="font-semibold">{t.myResults} ({record.data?.results.length ?? 0})</h3>
       {recordBar}
       {recordState}
       {record.data !== null && record.data.results.length === 0 &&
         <p className="text-sm text-sky2-200">No results yet. Lab results delivered to your record appear here in one place.</p>}
       {record.data?.results.map(r =>
-        <ResultCard key={r.id} result={r} patientName={me.data!.full_name} />)}
+        <ResultCard key={r.id} result={r} patientName={me.data!.full_name}
+          previous={previousOf(record.data!.results, r)} />)}
       </div></div>}
     {section === 'prescriptions' && <div className="card space-y-3">
-      <h3 className="font-semibold">My prescriptions</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">My prescriptions</h3>
+        <button type="button" className="btn-ghost text-sm" onClick={printSheet}>
+          {t.printPrescriptions}</button>
+      </div>
       {recordBar}
       {recordState}
       {record.data !== null && record.data.prescriptions.length === 0 &&
@@ -1222,24 +1791,53 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
     </div>}
     {section === 'doctors' && <div className="card space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">My doctors</h3>
+        <h3 className="font-semibold">My doctors and consent</h3>
         <button type="button" className="btn-ghost text-sm"
-          onClick={() => { doctors.reload(); say('Doctors refreshed.'); }}>Refresh</button>
+          onClick={() => { doctors.reload(); consents.reload(); directory.reload(); say('Doctors refreshed.'); }}>Refresh</button>
       </div>
-      {doctors.data === null && (doctors.error
-        ? <LoadError message={doctors.error} onRetry={doctors.reload} />
-        : <p className="text-sm text-sky2-200">Loading doctors…</p>)}
-      {doctors.data !== null && doctors.data.length === 0 &&
-        <p className="text-sm text-sky2-200">No doctors with active consent yet.</p>}
+      <p className="text-sm text-sky2-200">Only doctors with your active consent can see your
+        record. Grant or revoke consent here, it takes effect at once.</p>
+      {directory.data === null && (directory.error
+        ? <LoadError message={directory.error} onRetry={directory.reload} />
+        : <Skeleton label="Loading doctors" />)}
+      {directory.data !== null && directory.data.length === 0 &&
+        <p className="text-sm text-sky2-200">No doctors are registered yet. Approved doctors appear here for you to grant consent.</p>}
       <div className="grid gap-2 sm:grid-cols-2">
-        {doctors.data?.map(c => <div key={c.id}
-          className="rounded-xl px-4 py-3 border border-sky2-400/25">
-          <b>{c.doctors?.full_name ?? 'Doctor (sample data)'}</b>
-          <span className="block text-xs text-baby mt-1">
-            {c.doctors?.clinics?.name ?? 'Clinic not listed'}, active consent since {when(c.granted_at)}, sample data</span>
-        </div>)}
+        {(directory.data ?? []).map(d => {
+          const consent = (consents.data ?? []).find(c => c.doctors?.id === d.id);
+          const active = !!consent && !consent.revoked_at;
+          return <div key={d.id} className="rounded-xl px-4 py-3 border border-sky2-400/25 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <b>{d.full_name}</b>
+              <span className={active ? 'flag-chip is-inside' : 'status-chip'}>
+                {active ? '✓ Active consent' : 'No consent'}</span>
+            </div>
+            <span className="block text-xs text-baby">
+              {d.clinics?.name ?? 'Clinic not listed'}
+              {active && consent ? `, consent since ${when(consent.granted_at)}` : ''}, sample data</span>
+            {active && consent
+              ? <button type="button" className="btn-ghost text-sm" onClick={() => setConfirm({
+                  title: `Revoke consent for ${d.full_name}?`,
+                  body: 'This doctor loses access to your record at once, including past visits and results. You can grant consent again later.',
+                  label: 'Revoke consent',
+                  run: async () => {
+                    try {
+                      await revokeConsent(consent.id);
+                      say(`Consent revoked for ${d.full_name}.`);
+                      doctors.reload(); consents.reload();
+                    } catch (e) { say(readable(e instanceof Error ? e.message : 'Revoke failed')); }
+                  },
+                })}>Revoke consent</button>
+              : <button type="button" className="btn text-sm" onClick={async () => {
+                  try {
+                    await grantConsent(me.data!.id, d.id);
+                    say(`Consent granted to ${d.full_name}. They can now see your record.`);
+                    doctors.reload(); consents.reload();
+                  } catch (e) { say(readable(e instanceof Error ? e.message : 'Grant failed')); }
+                }}>Grant consent</button>}
+          </div>;
+        })}
       </div>
-      <p className="text-sm text-sky2-200">Only doctors with your active consent can see your record.</p>
     </div>}
     {section === 'sharing' && <div className="space-y-5">
       <StatStrip stats={[
@@ -1262,18 +1860,22 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
       <div className="flex gap-2">{[1, 24, 168].map(h =>
         <button key={h} className={hours === h ? 'btn' : 'btn-ghost'} onClick={() => setHours(h)}>
           {h === 168 ? '7 days' : `${h}h`}</button>)}</div>
-      <button className="btn" disabled={busy} onClick={makeShare}>{busy ? 'Creating…' : 'Create QR share'}</button>
+      <button className="btn" disabled={busy} onClick={makeShare}>{busy ? 'Creating…' : t.createQr}</button>
       {qr && share && <div className="space-y-2" role="status">
         <p className="text-sm rounded-xl px-3 py-2 bg-navy-700 ring-1 ring-emerald-300/50">
           ✓ Share created. Anyone with this QR/link can view until it expires; every view is logged below.</p>
         <img src={qr} alt="Share QR code" className="rounded-xl w-44" />
         <p className="text-sm break-all">{location.origin}/share/{share.token}</p>
         <p className="text-xs text-baby">Expires {when(share.expires_at)}</p>
-        <button type="button" className="btn-ghost text-sm" onClick={async () => {
-          try { await navigator.clipboard.writeText(`${location.origin}/share/${share.token}`); say('Share link copied.'); }
-          catch { say('Copy failed. Select the link text and copy it manually.'); }
-        }}>Copy share link</button></div>}
-      <div><b className="text-sm">My shares</b>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-ghost text-sm" onClick={async () => {
+            try { await navigator.clipboard.writeText(`${location.origin}/share/${share.token}`); say('Share link copied.'); }
+            catch { say('Copy failed. Select the link text and copy it manually.'); }
+          }}>{t.copyLink}</button>
+          <button type="button" className="btn-ghost text-sm" onClick={printSheet}>
+            {t.printCard}</button>
+        </div></div>}
+      <div><b className="text-sm">{t.myShares}</b>
         {shares.data === null && (shares.error
           ? <LoadError message={shares.error} onRetry={shares.reload} />
           : <p className="text-sm text-sky2-200">Loading shares…</p>)}
@@ -1283,10 +1885,15 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
         {shares.data.map(sh => <p key={sh.id} className="text-sm break-all">
           …{sh.token.slice(-6)}, expires {when(sh.expires_at)}{sh.revoked_at ? ', revoked' : ''}
           {!sh.revoked_at && <button type="button" className="ml-2 text-sky2-300 underline"
-            onClick={async () => {
-              try { await revokeShare(sh.id); say('Share revoked.'); shares.reload(); }
-              catch (e) { say(readable(e instanceof Error ? e.message : 'Revoke failed')); }
-            }}>revoke</button>}</p>)}</div>}
+            onClick={() => setConfirm({
+              title: 'Revoke this share?',
+              body: 'The QR and link stop working at once. Anyone who already viewed your record keeps what they saw, and every view stays in your access log.',
+              label: 'Revoke share',
+              run: async () => {
+                try { await revokeShare(sh.id); say('Share revoked.'); shares.reload(); }
+                catch (e) { say(readable(e instanceof Error ? e.message : 'Revoke failed')); }
+              },
+            })}>revoke</button>}</p>)}</div>}
       <div><b className="text-sm">Access log</b>
         {log.data === null
           ? (log.error
@@ -1296,7 +1903,46 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
             ? log.data.map(a => <p key={a.id} className="text-sm">{a.actor}, {a.action}, {when(a.created_at)}</p>)
             : <p className="text-sm text-sky2-200">No accesses logged yet.</p>}</div>
       </div></div>}
-    </SectionLayout></>);
+    </SectionLayout>
+    <PrintSheet title={`Record summary: ${me.data.full_name}`}
+      subtitle="Signed visits, prescriptions and delivered results, sample data">
+      <h2>Signed visits</h2>
+      {record.data?.visits.length
+        ? <table><thead><tr><th scope="col">Date</th><th scope="col">Note</th></tr></thead>
+            <tbody>{record.data.visits.map(v => <tr key={v.id}>
+              <td>{when(v.signed_at ?? v.created_at)}</td><td>{v.note ?? 'Visit note'}</td></tr>)}</tbody></table>
+        : <p>No signed visits yet.</p>}
+      <h2>Prescriptions</h2>
+      {record.data?.prescriptions.length
+        ? <table><thead><tr><th scope="col">Date</th><th scope="col">Medicines</th></tr></thead>
+            <tbody>{record.data.prescriptions.map(rx => <tr key={rx.id}>
+              <td>{when(rx.created_at)}</td>
+              <td>{rx.items.map(m => `${m.name} ${m.dose}, ${m.frequency}`).join('; ') || 'None listed'}</td></tr>)}</tbody></table>
+        : <p>No signed prescriptions yet.</p>}
+      <h2>Lab results</h2>
+      {record.data?.results.length
+        ? <table><thead><tr><th scope="col">Test</th><th scope="col">Value</th>
+            <th scope="col">Reference</th><th scope="col">Issued</th></tr></thead>
+            <tbody>{record.data.results.map(r => <tr key={r.id}>
+              <td>{r.lab_requests?.test_name ?? 'Lab result'}</td>
+              <td>{r.value}{r.unit ?? ''}</td><td>{r.reference_range ?? 'Not stated'}</td>
+              <td>{when(r.issued_at)}</td></tr>)}</tbody></table>
+        : <p>No delivered results yet.</p>}
+      {qr && share && <>
+        <h2>Share card</h2>
+        <img className="print-qr" src={qr} alt="" />
+        <p>{location.origin}/share/{share.token}</p>
+        <p>Expires {when(share.expires_at)}. Every view is logged in the patient record.</p>
+      </>}
+    </PrintSheet>
+    {latestRx && <PrescriptionSheet clinic="Sample Clinic" doctor="Doctor (signed in MedLink)"
+      patient={me.data.full_name} date={when(latestRx.created_at)}
+      meds={latestRx.items} allergies={allergies} currentMeds={currentMeds} />}
+    {confirm && <ConfirmDialog title={confirm.title} body={confirm.body}
+      confirmLabel={confirm.label}
+      onCancel={() => setConfirm(null)}
+      onConfirm={async () => { const run = confirm.run; setConfirm(null); await run(); }} />}
+  </div>);
 }
 
 // ---------------- Sign up approval + Admin ----------------
@@ -1348,13 +1994,23 @@ function LiveAdmin({ profile, say }: { profile: Profile; say: (m: string) => voi
   const clinics = useLoad(adminClinics, say);
   const labs = useLoad(adminLabs, say);
   const activity = useLoad(adminActivity, say);
+  const corrections = useLoad(adminCorrections, say);
+  const openCorrections = (corrections.data ?? []).filter(c => c.status === 'open');
   const [clinicFor, setClinicFor] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState('');
   const [newClinic, setNewClinic] = useState('');
   const [newLab, setNewLab] = useState('');
+  const [userSearch, setUserSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [confirmReject, setConfirmReject] = useState<Profile | null>(null);
   const pending = (profiles.data ?? []).filter(p => p.status === 'pending');
+  const shownUsers = (profiles.data ?? []).filter(p =>
+    (roleFilter === 'all' || p.role === roleFilter) &&
+    (statusFilter === 'all' || p.status === statusFilter) &&
+    p.display_name.toLowerCase().includes(userSearch.trim().toLowerCase()));
   const refreshAll = () => {
-    overview.reload(); profiles.reload(); clinics.reload(); labs.reload(); activity.reload();
+    overview.reload(); profiles.reload(); clinics.reload(); labs.reload(); activity.reload(); corrections.reload();
   };
   const act = async (p: Profile, kind: 'approve' | 'reject') => {
     setBusyId(p.id);
@@ -1389,8 +2045,25 @@ function LiveAdmin({ profile, say }: { profile: Profile; say: (m: string) => voi
   return (<>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-2xl font-bold">Admin</h2>
-      <button type="button" className="btn-ghost text-sm"
-        onClick={() => { refreshAll(); say('Admin sections refreshed.'); }}>Refresh</button>
+      <div className="flex flex-wrap gap-2">
+        <WorkspaceTools scope="admin workspace"
+          searchItems={(profiles.data ?? []).map(p => ({
+            id: `user-${p.id}`, label: p.display_name, hint: `${p.role}, ${p.status}`,
+            run: () => { setUserSearch(p.display_name); setSection('users'); },
+          }))}
+          notices={[...openCorrections.map(c => ({
+            id: `correction-${c.id}`,
+            text: `Correction request: ${c.field_ref} from ${c.patients?.full_name ?? 'a patient'}`,
+            at: c.created_at, run: () => setSection('corrections'),
+          })), ...pending.map(p => ({
+            id: `approval-${p.id}`,
+            text: `${p.display_name} signed up as ${p.role} and waits for approval`,
+            at: p.created_at ?? new Date().toISOString(),
+            run: () => setSection('approvals'),
+          }))]} />
+        <button type="button" className="btn-ghost text-sm"
+          onClick={() => { refreshAll(); say('Admin sections refreshed.'); }}>Refresh</button>
+      </div>
     </div>
     <SectionLayout label="Admin sections" active={section} onSelect={setSection}
       context={<>Admin workspace, <b>{pending.length} waiting for approval</b>, sample data</>}
@@ -1399,6 +2072,7 @@ function LiveAdmin({ profile, say }: { profile: Profile; say: (m: string) => voi
         { id: 'approvals', label: 'Approvals', badge: pending.length },
         { id: 'users', label: 'Users', badge: profiles.data?.length ?? 0 },
         { id: 'places', label: 'Clinics & Labs' },
+        { id: 'corrections', label: 'Correction Requests', badge: openCorrections.length },
         { id: 'activity', label: 'Activity' },
       ]}>
     {section === 'overview' && <div className="space-y-5">
@@ -1416,6 +2090,21 @@ function LiveAdmin({ profile, say }: { profile: Profile; say: (m: string) => voi
           { label: 'Active shares', value: o.sharesActive },
           { label: 'Waiting approval', value: o.pendingApprovals },
         ]} />
+        <div className="flex justify-end">
+          <button type="button" className="btn-ghost text-sm" onClick={() => {
+            downloadCsv('medlink-overview.csv', [
+              ['Metric', 'Count'],
+              ['Patients', String(o.patients)], ['Doctors', String(o.doctors)],
+              ['Labs', String(o.labs)], ['Clinics', String(o.clinics)],
+              ['Signed visits', String(o.visitsSigned)], ['Draft visits', String(o.visitsDraft)],
+              ['Pending lab requests', String(o.requestsPending)],
+              ['Delivered lab requests', String(o.requestsDelivered)],
+              ['Active shares', String(o.sharesActive)],
+              ['Waiting approval', String(o.pendingApprovals)],
+            ]);
+            say('Overview CSV downloaded, sample data.');
+          }}>Export overview CSV</button>
+        </div>
         <div className="grid gap-5 lg:grid-cols-2">
           <ChartCard title="Lab requests by status" context="all labs, sample data">
             <BarChart emptyText="No lab requests yet. Signed requests will be counted here."
@@ -1461,17 +2150,42 @@ function LiveAdmin({ profile, say }: { profile: Profile; say: (m: string) => voi
             onClick={() => act(p, 'approve')}>
             {busyId === p.id ? 'Working…' : `Approve ${p.role}`}</button>
           <button type="button" className="btn-ghost text-sm" disabled={busyId === p.id}
-            onClick={() => act(p, 'reject')}>Reject</button>
+            onClick={() => setConfirmReject(p)}>Reject</button>
         </div>
       </div>)}
     </div>}
     {section === 'users' && <div className="card space-y-3">
-      <h3 className="font-semibold">Users ({profiles.data?.length ?? 0})</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">Users ({shownUsers.length} of {profiles.data?.length ?? 0})</h3>
+        <button type="button" className="btn-ghost text-sm" onClick={() => {
+          downloadCsv('medlink-users.csv', [
+            ['Name', 'Role', 'Status', 'Joined'],
+            ...shownUsers.map(p => [p.display_name, p.role, p.status, p.created_at ?? '']),
+          ]);
+          say('Users CSV downloaded, sample data.');
+        }}>Export CSV</button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <label className="text-sm flex-1 min-w-44">Search users
+          <input className="input mt-1" type="search" placeholder="Name…"
+            value={userSearch} onChange={e => setUserSearch(e.target.value)} /></label>
+        <label className="text-sm">Role
+          <select className="input mt-1" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
+            <option value="all">All roles</option><option value="patient">Patient</option>
+            <option value="doctor">Doctor</option><option value="lab">Lab</option>
+            <option value="admin">Admin</option>
+          </select></label>
+        <label className="text-sm">Status
+          <select className="input mt-1" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+            <option value="all">All statuses</option><option value="active">Active</option>
+            <option value="pending">Pending</option><option value="rejected">Rejected</option>
+          </select></label>
+      </div>
       {profiles.data === null && loadState(profiles.error, profiles.reload, 'users')}
-      {profiles.data !== null && profiles.data.length === 0 &&
-        <p className="text-sm text-sky2-200">No user profiles yet.</p>}
+      {profiles.data !== null && shownUsers.length === 0 &&
+        <p className="text-sm text-sky2-200">No users match these filters. Clear the search or pick another role or status.</p>}
       <div className="grid gap-2 sm:grid-cols-2">
-        {(profiles.data ?? []).map(p => <div key={p.id}
+        {shownUsers.map(p => <div key={p.id}
           className="rounded-xl px-4 py-3 border border-sky2-400/25">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <b>{p.display_name}</b><StatusChip status={p.status} />
@@ -1513,6 +2227,26 @@ function LiveAdmin({ profile, say }: { profile: Profile; say: (m: string) => voi
         </form>
       </div>
     </div>}
+    {section === 'corrections' && <div className="card space-y-3">
+      <h3 className="font-semibold">Correction requests ({openCorrections.length} open)</h3>
+      <p className="text-sm text-sky2-200">Patients report errors in their data here.
+        Fix the record, then mark the request resolved.</p>
+      {corrections.data !== null && corrections.data.length === 0 &&
+        <p className="text-sm text-sky2-200">No correction requests yet. They appear here when a patient reports an error.</p>}
+      {(corrections.data ?? []).map(c => <div key={c.id}
+        className="rounded-xl px-4 py-3 border border-sky2-400/25 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <b>{c.patients?.full_name ?? 'Patient (sample data)'}, {c.field_ref}</b>
+          <span className={c.status === 'open' ? 'status-chip is-pending' : 'status-chip is-active'}>{c.status}</span>
+        </div>
+        <p className="text-sm">{c.message}</p>
+        <p className="text-xs text-baby">{when(c.created_at)}{c.resolved_at ? `, resolved ${when(c.resolved_at)}` : ''}</p>
+        {c.status === 'open' && <button type="button" className="btn text-sm" onClick={async () => {
+          try { await resolveCorrection(c.id); say('Correction request resolved.'); corrections.reload(); }
+          catch (e) { say(readable(e instanceof Error ? e.message : 'Resolve failed')); }
+        }}>Mark resolved</button>}
+      </div>)}
+    </div>}
     {section === 'activity' && <div className="grid gap-5 lg:grid-cols-2 items-start">
       <div className="card space-y-2">
         <h3 className="font-semibold">Admin audit log</h3>
@@ -1534,6 +2268,12 @@ function LiveAdmin({ profile, say }: { profile: Profile; say: (m: string) => voi
       </div>
     </div>}
     </SectionLayout>
+    {confirmReject && <ConfirmDialog
+      title={`Reject ${confirmReject.display_name}?`}
+      body={`This ${confirmReject.role} account will not be approved and cannot see any MedLink record. They would need to sign up again to be reconsidered.`}
+      confirmLabel="Reject account"
+      onCancel={() => setConfirmReject(null)}
+      onConfirm={async () => { const p = confirmReject; setConfirmReject(null); await act(p, 'reject'); }} />}
   </>);
 }
 
@@ -1554,6 +2294,9 @@ function DemoAdmin({ s, say }: { s: State; say: (m: string) => void }) {
   const [newClinic, setNewClinic] = useState('');
   const [newLab, setNewLab] = useState('');
   const [log, setLog] = useState<string[]>([]);
+  const [demoCorrections, setDemoCorrections] = useState([
+    { id: 'c1', patient: 'Sara Sample', field: 'Result', message: 'HbA1c date looks wrong (sample data)', status: 'open' },
+  ]);
   const pending = users.filter(u => u.status === 'pending');
   const decide = (u: DemoUser, status: 'active' | 'rejected') => {
     setUsers(users.map(x => x.id === u.id ? { ...x, status } : x));
@@ -1579,6 +2322,8 @@ function DemoAdmin({ s, say }: { s: State; say: (m: string) => void }) {
         { id: 'approvals', label: 'Approvals', badge: pending.length },
         { id: 'users', label: 'Users', badge: users.length },
         { id: 'places', label: 'Clinics & Labs' },
+        { id: 'corrections', label: 'Correction Requests',
+          badge: demoCorrections.filter(c => c.status === 'open').length },
         { id: 'activity', label: 'Activity', badge: log.length },
       ]}>
     {section === 'overview' && <div className="space-y-5">
@@ -1663,6 +2408,19 @@ function DemoAdmin({ s, say }: { s: State; say: (m: string) => void }) {
           <button type="submit" className="btn">Add lab</button>
         </form>
       </div>
+    </div>}
+    {section === 'corrections' && <div className="card space-y-3">
+      <h3 className="font-semibold">Correction requests</h3>
+      {demoCorrections.map(c => <div key={c.id}
+        className="rounded-xl px-4 py-3 border border-sky2-400/25 space-y-2">
+        <b>{c.patient}, {c.field}</b>
+        <p className="text-sm">{c.message}</p>
+        <span className={c.status === 'open' ? 'status-chip is-pending' : 'status-chip is-active'}>{c.status}</span>
+        {c.status === 'open' && <div><button type="button" className="btn text-sm" onClick={() => {
+          setDemoCorrections(demoCorrections.map(x => x.id === c.id ? { ...x, status: 'resolved' } : x));
+          say('Correction request resolved (demo).');
+        }}>Mark resolved</button></div>}
+      </div>)}
     </div>}
     {section === 'activity' && <div className="grid gap-5 lg:grid-cols-2 items-start">
       <div className="card space-y-2">

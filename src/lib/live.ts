@@ -118,6 +118,23 @@ export async function doctorResults(): Promise<LabResultRow[]> {
     .order('issued_at', { ascending: false });
   return unwrap(data as LabResultRow[] | null, error) ?? [];
 }
+export async function doctorOverview(): Promise<{
+  signedVisits: number; pendingRequests: number; deliveredRequests: number;
+}> {
+  // RLS: visits readable by their doctor; lab_requests readable by the
+  // ordering doctor (migration 0007). Counts only, computed from real rows.
+  const [visits, requests] = await Promise.all([
+    db().from('visits').select('id, status'),
+    db().from('lab_requests').select('id, status'),
+  ]);
+  const v = unwrap(visits.data as { status: string }[] | null, visits.error) ?? [];
+  const r = unwrap(requests.data as { status: string }[] | null, requests.error) ?? [];
+  return {
+    signedVisits: v.filter(x => x.status === 'signed').length,
+    pendingRequests: r.filter(x => x.status !== 'delivered').length,
+    deliveredRequests: r.filter(x => x.status === 'delivered').length,
+  };
+}
 export async function resolveLabId(): Promise<string> {
   const { data } = await db().from('labs').select('id').eq('id', SAMPLE_LAB_ID).maybeSingle();
   if (data?.id) return data.id as string;

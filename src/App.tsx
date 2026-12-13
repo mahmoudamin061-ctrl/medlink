@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import Logo from './components/Logo';
+import {
+  ChartCard, StatStrip, BarChart, TrendChart, TimelineDiagram, LoopDiagram,
+  referenceBand, ageLabel, type TimelineEvent,
+} from './components/charts';
 import { loginConsult, clinicReception, labTechnician, patientPhone } from './photos';
 import { DEMO_ACCOUNTS, READY_TRANSCRIPT, READY_DRAFT, type Role } from './lib/demo';
 import { supabase, supabaseConfigured, signIn } from './lib/supabase';
 import { canSendToLab, signVisit, sendLabRequest } from './lib/rules.js';
 import {
   fetchProfile, myDoctorRowId, myPatientRow, doctorPatients, patientTimeline,
-  doctorResults, myDoctors,
+  doctorResults, doctorOverview, myDoctors,
   signAndSendVisit, labRequests, labDeliveredResults, deliverResult,
   subscribeLabRequestsLive, subscribeRecordLive,
   createShare, revokeShare, myShares, myAccessLog, readable,
@@ -175,6 +179,10 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
             <span>{a.label}</span><span className="text-xs" style={{ color: 'var(--muted)' }}>{a.email}</span></button>)}
         </div>
         {toast && <p className="text-sm font-medium" role="status">{toast}</p>}
+        <div className="pt-2">
+          <h2 className="text-base font-semibold mb-2">How MedLink works</h2>
+          <LoopDiagram />
+        </div>
       </div>
     </div>
   </div>);
@@ -190,9 +198,9 @@ function AddPatientButton({ say }: { say: (m: string) => void }) {
 
 type SectionDef = { id: string; label: string; badge?: number };
 /** Section tabs: horizontal scroll row on mobile, sidebar column on md+. */
-function SectionLayout({ label, sections, active, onSelect, children }: {
+function SectionLayout({ label, sections, active, onSelect, context, children }: {
   label: string; sections: SectionDef[]; active: string;
-  onSelect: (id: string) => void; children: React.ReactNode;
+  onSelect: (id: string) => void; context?: React.ReactNode; children: React.ReactNode;
 }) {
   return <div className="flex flex-col md:flex-row gap-5 items-start">
     <nav aria-label={label} className="section-nav on-navy w-full md:w-56 shrink-0 md:sticky md:top-24">
@@ -206,8 +214,33 @@ function SectionLayout({ label, sections, active, onSelect, children }: {
         </button>;
       })}
     </nav>
-    <div className="flex-1 min-w-0 w-full space-y-5">{children}</div>
+    <div className="flex-1 min-w-0 w-full space-y-5">
+      {context && <p className="context-line">{context}</p>}
+      {children}
+    </div>
   </div>;
+}
+
+/** Demo-mode record events from the shared demo state. */
+function demoEvents(s: State): TimelineEvent[] {
+  const ev: TimelineEvent[] = [];
+  if (s.visit.status === 'signed') {
+    ev.push({ id: 'demo-visit', kind: 'visit', title: 'Visit signed by the doctor',
+      detail: s.note || 'Visit note signed. Nothing was sent unsigned.',
+      at: s.visit.signedAt ?? new Date().toISOString() });
+    if (s.meds.length) ev.push({ id: 'demo-rx', kind: 'prescription', title: 'Prescription signed',
+      detail: s.meds.map(m => `${m.name} ${m.dose}, ${m.frequency}`).join('; '),
+      at: s.visit.signedAt ?? new Date().toISOString() });
+  }
+  if (s.request && !s.result) ev.push({ id: 'demo-req', kind: 'request',
+    title: `Lab request sent: ${s.request.test}`,
+    detail: 'Waiting at Sample Lab. The result lands in this record when delivered.',
+    at: new Date().toISOString() });
+  if (s.result) ev.push({ id: 'demo-result', kind: 'result',
+    title: `HbA1c ${s.result.value}% delivered`,
+    detail: 'Issued by Sample Lab, reference below 5.7%, in the patient record.',
+    at: s.result.issuedAt });
+  return ev;
 }
 function ResultCard({ result, patientName }: { result: LabResultRow; patientName?: string }) {
   return <div className="signed-note space-y-1">
@@ -253,29 +286,40 @@ function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => 
   };
   return (<>
     <h2 className="text-2xl font-bold">Doctor dashboard</h2>
-    <SectionLayout label="Doctor sections" active={section} onSelect={setSection} sections={[
-      { id: 'patients', label: 'My Patients' },
+    <SectionLayout label="Doctor sections" active={section} onSelect={setSection}
+      context={<>Doctor workspace, selected patient <b>Sara Sample</b>, sample data</>} sections={[
+      { id: 'patients', label: 'My Patients', badge: 1 },
       { id: 'record', label: 'Patient Record' },
       { id: 'results', label: 'Results', badge: s.result ? 1 : 0 },
       { id: 'visit', label: 'New Visit' },
     ]}>
-    {section === 'patients' && <div className="card space-y-3"><div className="flex flex-wrap items-center justify-between gap-2">
+    {section === 'patients' && <>
+      <StatStrip stats={[
+        { label: 'Consented patients', value: 1, note: 'sample data' },
+        { label: 'Signed visits', value: s.visit.status === 'signed' ? 1 : 0 },
+        { label: 'Pending lab requests', value: s.request && !s.result ? 1 : 0 },
+        { label: 'Delivered results', value: s.result ? 1 : 0 },
+      ]} />
+      <div className="card space-y-3"><div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">My patients (with active consent)</h3><AddPatientButton say={say} /></div>
       <p className="rounded-xl px-3 py-2 bg-navy-700 ring-2 ring-sky2-400">Sara Sample{' '}
         <span className="text-xs text-baby">sample data, ✓ Selected, active consent</span></p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="btn-ghost text-sm" onClick={() => setSection('record')}>View record</button>
         <button type="button" className="btn text-sm" onClick={() => setSection('visit')}>New visit</button>
-      </div></div>}
-    {section === 'record' && <div className="card space-y-2">
+      </div></div></>}
+    {section === 'record' && <div className="card space-y-3">
       <h3 className="font-semibold">Patient record: Sara Sample</h3>
-      {s.visit.status === 'signed'
-        ? <p className="text-sm">✓ Visit note &amp; prescription signed by the doctor</p>
-        : <p className="text-sm text-sky2-200">No signed visits yet. Start one in New Visit.</p>}
-      {s.result && <p className="text-sm">✓ HbA1c <b className="text-sky2-300">{s.result.value}%</b>,
-        issued by the lab (reference below 5.7%)</p>}
+      <TimelineDiagram events={demoEvents(s)}
+        emptyText="No signed visits yet. Start one in New Visit, and the visit, prescription, lab request and result will appear here in order." />
     </div>}
-    {section === 'results' && <div className="card space-y-3">
+    {section === 'results' && <div className="space-y-5">
+      <ChartCard title="HbA1c trend: Sara Sample" context="sample data">
+        <TrendChart title="HbA1c for Sara Sample" unit="%"
+          band={referenceBand('below 5.7%')}
+          points={s.result ? [{ at: s.result.issuedAt, value: Number(s.result.value) }] : []} />
+      </ChartCard>
+      <div className="card space-y-3">
       <h3 className="font-semibold">Results: all my patients</h3>
       {s.result
         ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40">
@@ -285,7 +329,7 @@ function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => 
             <p className="text-sm">Reference: below 5.7%</p>
             <p className="text-xs text-baby">sample data, in patient record</p></div>
         : <p className="text-sm text-sky2-200">No results yet. Delivered lab results for your patients appear here in one place.</p>}
-    </div>}
+      </div></div>}
     {section === 'visit' && <div className="card space-y-3"><h3 className="font-semibold">New visit: Sara Sample</h3>
       <label className="flex gap-2 items-center"><input type="checkbox" checked={s.consent}
         onChange={e => setS(p => ({ ...p, consent: e.target.checked }))} /> Patient consents to recording and record access</label>
@@ -334,11 +378,25 @@ function Lab({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => voi
   const request = s.request;
   const pending = request && !s.result ? 1 : 0;
   return (<><h2 className="text-2xl font-bold">Lab</h2>
-    <SectionLayout label="Lab sections" active={section} onSelect={setSection} sections={[
+    <SectionLayout label="Lab sections" active={section} onSelect={setSection}
+      context={<>Sample Lab workspace, <b>{pending} pending</b>, <b>{s.result ? 1 : 0} delivered</b>, sample data</>} sections={[
       { id: 'pending', label: 'Pending Requests', badge: pending },
       { id: 'delivered', label: 'Delivered Results', badge: s.result ? 1 : 0 },
       { id: 'patients', label: 'Patients', badge: request ? 1 : 0 },
     ]}>
+    <div className="grid gap-5 lg:grid-cols-2">
+      <ChartCard title="Requests by status" context="sample data">
+        <BarChart emptyText="No requests yet. Signed requests sent to this lab will be counted here."
+          items={[
+            { label: 'Pending', value: pending, tone: 'sky' },
+            { label: 'Delivered', value: s.result ? 1 : 0, tone: 'green' },
+          ]} />
+      </ChartCard>
+      <ChartCard title="Requests by test" context="sample data">
+        <BarChart emptyText="No requests yet, so there is no test mix to show."
+          items={request ? [{ label: request.test, value: 1, tone: 'navy' }] : []} />
+      </ChartCard>
+    </div>
     {section === 'pending' && (!request
       ? <div className="card">No pending requests. Signed requests sent to this lab appear here live.</div>
       : s.result
@@ -398,21 +456,24 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
     say(`Share link created, expires in ${hours}h.`);
   };
   return (<><h2 className="text-2xl font-bold">My record: Sara Sample</h2>
-    <SectionLayout label="Patient sections" active={section} onSelect={setSection} sections={[
+    <SectionLayout label="Patient sections" active={section} onSelect={setSection}
+      context={<>Your record, <b>Sara Sample</b>. You control consent and sharing, sample data</>} sections={[
       { id: 'record', label: 'My Record' },
       { id: 'results', label: 'My Results', badge: s.result ? 1 : 0 },
       { id: 'prescriptions', label: 'My Prescriptions', badge: s.visit.status === 'signed' && s.meds.length ? 1 : 0 },
       { id: 'doctors', label: 'My Doctors', badge: 1 },
-      { id: 'sharing', label: 'Sharing' },
+      { id: 'sharing', label: 'Sharing', badge: s.share ? 1 : 0 },
     ]}>
-    {section === 'record' && <div className="card space-y-2"><h3 className="font-semibold">Timeline: Sara Sample</h3>
-      {s.visit.status === 'signed'
-        ? <p className="text-sm">✓ Visit note &amp; prescription signed by the doctor</p>
-        : <p className="text-sm text-sky2-200">No signed visits yet.</p>}
-      {s.result && <p className="text-sm">✓ HbA1c <b className="text-sky2-300">{s.result.value}%</b>,
-        issued by the lab (reference below 5.7%)</p>}
+    {section === 'record' && <div className="card space-y-3"><h3 className="font-semibold">Timeline: Sara Sample</h3>
+      <TimelineDiagram events={demoEvents(s)}
+        emptyText="No signed visits yet. When a doctor signs a visit, it appears here with its prescription and lab result." />
     </div>}
-    {section === 'results' && <div className="card space-y-3"><h3 className="font-semibold">My results</h3>
+    {section === 'results' && <div className="space-y-5">
+      <ChartCard title="HbA1c trend" context="sample data">
+        <TrendChart title="My HbA1c" unit="%" band={referenceBand('below 5.7%')}
+          points={s.result ? [{ at: s.result.issuedAt, value: Number(s.result.value) }] : []} />
+      </ChartCard>
+      <div className="card space-y-3"><h3 className="font-semibold">My results</h3>
       {s.result
         ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -421,7 +482,7 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
             <p className="text-sm">Reference: below 5.7%</p>
             <p className="text-xs text-baby">sample data</p></div>
         : <p className="text-sm text-sky2-200">No results yet. Lab results delivered to your record appear here.</p>}
-    </div>}
+      </div></div>}
     {section === 'prescriptions' && <div className="card space-y-3"><h3 className="font-semibold">My prescriptions</h3>
       {s.visit.status === 'signed' && s.meds.length
         ? <div className="rounded-xl px-4 py-3 border border-sky2-400/25 bg-navy-900/40 space-y-1">
@@ -435,7 +496,13 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
         <span className="block text-xs text-baby mt-1">Sample Clinic, active consent, sample data</span></div>
       <p className="text-sm text-sky2-200">Only doctors with your active consent can see your record.</p>
     </div>}
-    {section === 'sharing' && <div className="card space-y-3"><h3 className="font-semibold">Share my record</h3>
+    {section === 'sharing' && <div className="space-y-5">
+      <StatStrip stats={[
+        { label: 'Active shares', value: s.share ? 1 : 0, note: 'sample data' },
+        { label: 'Views logged', value: s.accessLog.length },
+        { label: 'Doctors with consent', value: 1 },
+      ]} />
+      <div className="card space-y-3"><h3 className="font-semibold">Share my record</h3>
       <div className="flex gap-2">{[1, 24, 168].map(h =>
         <button key={h} className={hours === h ? 'btn' : 'btn-ghost'} onClick={() => setHours(h)}>{h === 168 ? '7 days' : `${h}h`}</button>)}</div>
       <button className="btn" onClick={makeShare}>Create QR share</button>
@@ -448,7 +515,7 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
         {s.accessLog.length
           ? s.accessLog.map((a, i) => <p key={i} className="text-sm">{a}</p>)
           : <p className="text-sm text-sky2-200">No accesses logged yet.</p>}</div>
-    </div>}
+      </div></div>}
     </SectionLayout></>);
 }
 
@@ -504,24 +571,40 @@ function Timeline({ patientId, say, notify = false }:
   return <div className="space-y-2">{bar}<TimelineList data={data} /></div>;
 }
 type TimelineData = Awaited<ReturnType<typeof patientTimeline>>;
+function timelineEvents(data: TimelineData): TimelineEvent[] {
+  return [
+    ...data.visits.map(v => ({
+      id: `visit-${v.id}`, kind: 'visit' as const,
+      title: v.status === 'signed' ? 'Visit signed by the doctor' : 'Visit draft, not sent',
+      detail: v.note ?? 'Visit note in the record.',
+      at: v.signed_at ?? v.created_at,
+    })),
+    ...data.prescriptions.map(rx => ({
+      id: `rx-${rx.id}`, kind: 'prescription' as const, title: 'Prescription signed',
+      detail: rx.items.map(m => `${m.name} ${m.dose}, ${m.frequency}`).join('; ')
+        || 'No medicines listed.',
+      at: rx.created_at,
+    })),
+    ...data.results.map(r => ({
+      id: `result-${r.id}`, kind: 'result' as const,
+      title: `${r.lab_requests?.test_name ?? 'Lab result'} ${r.value}${r.unit ?? ''} delivered`,
+      detail: `Issued by ${r.labs?.name ?? 'the lab'}` +
+        (r.reference_range ? `, reference ${r.reference_range}` : '') +
+        ', in the patient record.',
+      at: r.issued_at,
+    })),
+  ];
+}
 function TimelineList({ data }: { data: TimelineData }) {
-  const empty = !data.visits.length && !data.results.length;
-  return <div className="space-y-2">
-    {empty && <p className="text-sm text-sky2-200">No signed visits or results yet.</p>}
-    {data.visits.map(v => <p key={v.id} className="text-sm">
-      {v.status === 'signed' ? '✓' : '…'} Visit {v.status}
-      {v.signed_at ? ` ${when(v.signed_at)}` : ''}{v.note ? `: ${v.note}` : ''}</p>)}
-    {data.prescriptions.map(rx => <p key={rx.id} className="text-sm">Prescription: {
-      rx.items.map(m => `${m.name} ${m.dose}, ${m.frequency}`).join('; ') || 'no medicines listed'}</p>)}
-    {data.results.map(r => <p key={r.id} className="text-sm">✓ {r.lab_requests?.test_name ?? 'Result'}{' '}
-      <b className="text-sky2-300">{r.value}{r.unit ?? ''}</b> issued by {r.labs?.name ?? 'the lab'} {when(r.issued_at)}
-      {r.reference_range ? ` (reference ${r.reference_range})` : ''}</p>)}
-  </div>;
+  return <TimelineDiagram events={timelineEvents(data)}
+    emptyText="No signed visits or results yet. Signed visits, prescriptions and delivered lab results will appear here in order." />;
 }
 
 function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => void }) {
   const patients = useLoad(doctorPatients, say);
   const results = useLoad(doctorResults, say);
+  const overview = useLoad(doctorOverview, say);
+  const [trendTest, setTrendTest] = useState('');
   const [section, setSection] = useState('patients');
   const [sel, setSel] = useState<PatientRow | null>(null);
   const [search, setSearch] = useState('');
@@ -561,7 +644,7 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
     try {
       const doctorRowId = await myDoctorRowId(profile.id);
       await signAndSendVisit({ doctorRowId, patientId: patient.id, transcript, note: note.trim(), meds, labTest: labTest.trim() });
-      setDone(true); results.reload();
+      setDone(true); results.reload(); overview.reload();
       say(`Signed and sent to the lab for ${patient.full_name}. Nothing is sent unsigned.`);
     } catch (e) { say(readable(e instanceof Error ? e.message : 'Sign failed')); }
     finally { setBusy(false); }
@@ -579,19 +662,38 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
       if (g) g.rows.push(r); else groups.push({ id: r.patient_id, name, rows: [r] });
       return groups;
     }, []);
+  const trendPatientId = resultPatient !== 'all' ? resultPatient : patient?.id;
+  const trendRows = (results.data ?? []).filter(r => r.patient_id === trendPatientId);
+  const trendTests = [...new Set(trendRows.map(r => r.lab_requests?.test_name ?? 'Lab result'))];
+  const activeTrendTest = trendTests.includes(trendTest) ? trendTest : trendTests[0] ?? '';
+  const trendPoints = trendRows
+    .filter(r => (r.lab_requests?.test_name ?? 'Lab result') === activeTrendTest)
+    .map(r => ({ at: r.issued_at, value: Number(r.value), unit: r.unit ?? '', ref: r.reference_range }));
+  const trendPatientName = patients.data?.find(p => p.id === trendPatientId)?.full_name
+    ?? trendRows[0]?.patients?.full_name ?? 'selected patient';
   const noPatient = <div className="card space-y-2">
     <p className="text-sm text-sky2-200">Choose a patient first. This section is for the selected patient.</p>
     <button type="button" className="btn-ghost text-sm" onClick={() => setSection('patients')}>
       Go to My Patients</button></div>;
   return (<>
     <h2 className="text-2xl font-bold">Doctor dashboard</h2>
-    <SectionLayout label="Doctor sections" active={section} onSelect={setSection} sections={[
+    <SectionLayout label="Doctor sections" active={section} onSelect={setSection}
+      context={<>Doctor workspace{patient
+        ? <>, selected patient <b>{patient.full_name}</b></> : ''}, sample data</>} sections={[
       { id: 'patients', label: 'My Patients', badge: patients.data?.length ?? 0 },
       { id: 'record', label: 'Patient Record' },
       { id: 'results', label: 'Results', badge: results.data?.length ?? 0 },
       { id: 'visit', label: 'New Visit' },
     ]}>
-    {section === 'patients' && <div className="card space-y-3">
+    {section === 'patients' && <>
+      <StatStrip stats={[
+        { label: 'Consented patients', value: patients.data?.length ?? '…', note: 'sample data' },
+        { label: 'Signed visits', value: overview.data?.signedVisits ?? '…' },
+        { label: 'Pending lab requests', value: overview.data?.pendingRequests ?? '…' },
+        { label: 'Delivered results', value: results.data?.length ?? '…' },
+      ]} />
+      {overview.error && <LoadError message={overview.error} onRetry={overview.reload} />}
+      <div className="card space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">Choose from my patients (with active consent)</h3>
         <div className="flex gap-2">
@@ -633,14 +735,28 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
             onClick={() => { setResultPatient(patient.id); setSection('results'); }}>View results</button>
           <button type="button" className="btn text-sm" onClick={() => setSection('visit')}>New visit</button>
         </div></div>}
-    </div>}
+      </div></>}
     {section === 'record' && (patient
       ? <div className="card space-y-3"><h3 className="font-semibold">Patient record: {patient.full_name}</h3>
           <Timeline key={`${patient.id}-${String(done)}`} patientId={patient.id} say={say} /></div>
       : noPatient)}
-    {section === 'results' && <div className="card space-y-3">
+    {section === 'results' && <div className="space-y-5">
+      <ChartCard title={activeTrendTest
+          ? `${activeTrendTest} trend: ${trendPatientName}` : 'Result trend'}
+        context="sample data, delivered results only">
+        {trendTests.length > 1 && <label className="block text-sm mb-3 max-w-xs">Test
+          <select className="input mt-1" value={activeTrendTest}
+            onChange={e => setTrendTest(e.target.value)}>
+            {trendTests.map(t => <option key={t} value={t}>{t}</option>)}
+          </select></label>}
+        <TrendChart title={`${activeTrendTest || 'Result'} for ${trendPatientName}`}
+          unit={trendPoints[0]?.unit ?? ''}
+          band={referenceBand(trendPoints[0]?.ref)}
+          points={trendPoints} />
+      </ChartCard>
+      <div className="card space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">Results: all my patients</h3>
+        <h3 className="font-semibold">Results: all my patients ({shownResults.length})</h3>
         <button type="button" className="btn-ghost text-sm"
           onClick={() => { results.reload(); say('Results refreshed.'); }}>Refresh</button>
       </div>
@@ -666,7 +782,7 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
           <span className="ml-2 text-xs text-baby">{g.rows.length} result{g.rows.length === 1 ? '' : 's'}, sample data</span></h4>
         {g.rows.map(r => <ResultCard key={r.id} result={r} patientName={g.name} />)}
       </div>)}
-    </div>}
+      </div></div>}
     {section === 'visit' && (patient ? <div className="card space-y-3"><h3 className="font-semibold">New visit: {patient.full_name}</h3>
       <label className="flex gap-2 items-center"><input type="checkbox" checked={consent}
         onChange={e => setConsent(e.target.checked)} /> Patient consents to recording and record access</label>
@@ -771,6 +887,7 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
         ? 'bg-navy-700 ring-2 ring-sky2-400 border-sky2-400' : 'border-sky2-400/25 hover:bg-navy-700/60'}`}>
       <b>{r.test_name}</b> for {r.patients?.full_name ?? 'patient (sample data)'}
       <span className="text-xs text-baby">, {r.status}, {when(r.created_at)}</span>
+      {r.status !== 'delivered' && <> <span className="queue-age">{ageLabel(r.created_at)}</span></>}
     </button>);
   return (<>
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -778,11 +895,28 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
       <button type="button" className="btn-ghost text-sm"
         onClick={() => { refreshAll(); say('Lab sections refreshed.'); }}>Refresh</button>
     </div>
-    <SectionLayout label="Lab sections" active={section} onSelect={setSection} sections={[
+    <SectionLayout label="Lab sections" active={section} onSelect={setSection}
+      context={<>Lab workspace, <b>{allPending.length} pending</b>,{' '}
+        <b>{allDone.length} delivered</b>, {labPatientCount} patient{labPatientCount === 1 ? '' : 's'}, sample data</>} sections={[
       { id: 'pending', label: 'Pending Requests', badge: allPending.length },
       { id: 'delivered', label: 'Delivered Results', badge: allDone.length },
       { id: 'patients', label: 'Patients', badge: labPatientCount },
     ]}>
+    <div className="grid gap-5 lg:grid-cols-2">
+      <ChartCard title="Requests by status" context="this lab, sample data">
+        <BarChart emptyText="No requests yet. Signed requests sent to this lab will be counted here."
+          items={[
+            { label: 'Pending', value: allPending.length, tone: 'sky' },
+            { label: 'Delivered', value: allDone.length, tone: 'green' },
+          ]} />
+      </ChartCard>
+      <ChartCard title="Requests by test" context="this lab, sample data">
+        <BarChart emptyText="No requests yet, so there is no test mix to show."
+          items={[...new Map((reqs.data ?? []).map(r => [r.test_name,
+            (reqs.data ?? []).filter(x => x.test_name === r.test_name).length]))]
+            .map(([label, value]) => ({ label, value, tone: 'navy' as const }))} />
+      </ChartCard>
+    </div>
     {patientFilter && section !== 'patients' && <div className="card flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm">Showing only <b>{labPatients.find(p => p.id === patientFilter)?.name ?? 'selected patient'}</b></p>
       <button type="button" className="btn-ghost text-sm" onClick={() => setPatientFilter(null)}>
@@ -826,6 +960,15 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
             Visible in the patient record.</p>
         : <p className="text-sm text-sky2-200">Delivered. Tap Refresh if the value has not loaded yet.</p>}
     </div>}
+    {section === 'delivered' && <ChartCard title="Delivered values by test" context="sample data">
+      <BarChart emptyText="Nothing delivered yet, so there are no values to compare."
+        items={(delivered.data ?? [])
+          .filter(r => !patientFilter || r.patient_id === patientFilter)
+          .map(r => ({
+            label: `${r.lab_requests?.test_name ?? 'Result'}, ${r.patients?.full_name ?? 'patient'}`,
+            value: Number(r.value), note: r.unit ?? '', tone: 'green' as const,
+          })).filter(i => Number.isFinite(i.value))} />
+    </ChartCard>}
     {section === 'delivered' && <div className="card space-y-2">
       <h3 className="font-semibold">Delivered results ({doneReqs.length})</h3>
       {delivered.data === null && (delivered.error
@@ -871,6 +1014,22 @@ function LiveLab({ profile, say }: { profile: Profile; say: (m: string) => void 
     </div>}
     </SectionLayout>
   </>);
+}
+
+function PatientTrend({ results }: { results: LabResultRow[] }) {
+  const [test, setTest] = useState('');
+  const tests = [...new Set(results.map(r => r.lab_requests?.test_name ?? 'Lab result'))];
+  const active = tests.includes(test) ? test : tests[0] ?? '';
+  const rows = results.filter(r => (r.lab_requests?.test_name ?? 'Lab result') === active);
+  return <ChartCard title={active ? `${active} trend` : 'Result trend'} context="sample data">
+    {tests.length > 1 && <label className="block text-sm mb-3 max-w-xs">Test
+      <select className="input mt-1" value={active} onChange={e => setTest(e.target.value)}>
+        {tests.map(t => <option key={t} value={t}>{t}</option>)}
+      </select></label>}
+    <TrendChart title={`My ${active || 'result'}`} unit={rows[0]?.unit ?? ''}
+      band={referenceBand(rows[0]?.reference_range)}
+      points={rows.map(r => ({ at: r.issued_at, value: Number(r.value) }))} />
+  </ChartCard>;
 }
 
 function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => void }) {
@@ -924,12 +1083,15 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
         : <p className="text-sm text-sky2-200">Loading…</p>)
     : null;
   return (<><h2 className="text-2xl font-bold">My record: {me.data.full_name}</h2>
-    <SectionLayout label="Patient sections" active={section} onSelect={setSection} sections={[
-      { id: 'record', label: 'My Record' },
+    <SectionLayout label="Patient sections" active={section} onSelect={setSection}
+      context={<>Your record, <b>{me.data.full_name}</b>. You control consent and sharing, sample data</>} sections={[
+      { id: 'record', label: 'My Record', badge: record.data
+        ? record.data.visits.length + record.data.results.length : 0 },
       { id: 'results', label: 'My Results', badge: record.data?.results.length ?? 0 },
       { id: 'prescriptions', label: 'My Prescriptions', badge: record.data?.prescriptions.length ?? 0 },
       { id: 'doctors', label: 'My Doctors', badge: doctors.data?.length ?? 0 },
-      { id: 'sharing', label: 'Sharing' },
+      { id: 'sharing', label: 'Sharing', badge: (shares.data ?? [])
+        .filter(sh => !sh.revoked_at && +new Date(sh.expires_at) > Date.now()).length },
     ]}>
     {section === 'record' && <div className="card space-y-2">
       <h3 className="font-semibold">Timeline: {me.data.full_name}</h3>
@@ -937,15 +1099,17 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
       {recordBar}
       {recordState ?? (record.data && <TimelineList data={record.data} />)}
     </div>}
-    {section === 'results' && <div className="card space-y-3">
-      <h3 className="font-semibold">My results</h3>
+    {section === 'results' && <div className="space-y-5">
+      <PatientTrend results={record.data?.results ?? []} />
+      <div className="card space-y-3">
+      <h3 className="font-semibold">My results ({record.data?.results.length ?? 0})</h3>
       {recordBar}
       {recordState}
       {record.data !== null && record.data.results.length === 0 &&
         <p className="text-sm text-sky2-200">No results yet. Lab results delivered to your record appear here in one place.</p>}
       {record.data?.results.map(r =>
         <ResultCard key={r.id} result={r} patientName={me.data!.full_name} />)}
-    </div>}
+      </div></div>}
     {section === 'prescriptions' && <div className="card space-y-3">
       <h3 className="font-semibold">My prescriptions</h3>
       {recordBar}
@@ -981,7 +1145,24 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
       </div>
       <p className="text-sm text-sky2-200">Only doctors with your active consent can see your record.</p>
     </div>}
-    {section === 'sharing' &&     <div className="card space-y-3"><h3 className="font-semibold">Share my record</h3>
+    {section === 'sharing' && <div className="space-y-5">
+      <StatStrip stats={[
+        { label: 'Active shares', note: 'sample data',
+          value: (shares.data ?? []).filter(sh =>
+            !sh.revoked_at && +new Date(sh.expires_at) > Date.now()).length },
+        { label: 'Revoked or expired',
+          value: (shares.data ?? []).filter(sh =>
+            sh.revoked_at || +new Date(sh.expires_at) <= Date.now()).length },
+        { label: 'Access log entries', value: log.data?.length ?? '…' },
+        { label: 'Doctors with consent', value: doctors.data?.length ?? '…' },
+      ]} />
+      <ChartCard title="Record accesses by action" context="access log, sample data">
+        <BarChart emptyText="No accesses logged yet. Every view through a share will be counted here."
+          items={[...new Map((log.data ?? []).map(a => [a.action,
+            (log.data ?? []).filter(x => x.action === a.action).length]))]
+            .map(([label, value]) => ({ label, value, tone: 'navy' as const }))} />
+      </ChartCard>
+      <div className="card space-y-3"><h3 className="font-semibold">Share my record</h3>
       <div className="flex gap-2">{[1, 24, 168].map(h =>
         <button key={h} className={hours === h ? 'btn' : 'btn-ghost'} onClick={() => setHours(h)}>
           {h === 168 ? '7 days' : `${h}h`}</button>)}</div>
@@ -1018,6 +1199,6 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
           : log.data.length
             ? log.data.map(a => <p key={a.id} className="text-sm">{a.actor}, {a.action}, {when(a.created_at)}</p>)
             : <p className="text-sm text-sky2-200">No accesses logged yet.</p>}</div>
-    </div>}
+      </div></div>}
     </SectionLayout></>);
 }

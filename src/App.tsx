@@ -304,11 +304,10 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
         {journey.map(step => <li key={step.n} className="journey-step">
           <span className="journey-num" aria-hidden="true">{step.n}</span>
           {step.diagram}
-          <div>
+          <div className="journey-copy">
             <h3>{step.title}</h3>
             <p>{step.line}</p>
           </div>
-          {step.n < 4 && <span className="journey-arrow" aria-hidden="true">↓</span>}
         </li>)}
       </ol>
       <p className="journey-consent">

@@ -273,16 +273,16 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
   const journey = [
     { n: 1, diagram: <SignDiagram />,
       title: 'Doctor signs the visit',
-      line: 'With consent, AI drafts the note and prescription. The doctor edits and signs.' },
+      line: 'AI drafts with consent. The doctor edits and signs.' },
     { n: 2, diagram: <LabDiagram />,
       title: 'Lab delivers the result',
-      line: 'The signed request reaches the lab live. Results show the lab and upload time.' },
+      line: 'The signed request reaches the lab live.' },
     { n: 3, diagram: <RecordDiagram />,
       title: 'It lands in your record',
-      line: 'Visits, prescriptions and results in one timeline you own, with trends.' },
+      line: 'One timeline you own, with trends.' },
     { n: 4, diagram: <ShareDiagram qr={journeyQr} />,
       title: 'You share by QR',
-      line: 'Share by QR with an expiry you choose. Every view is logged.' },
+      line: 'Expiry you choose. Every view logged.' },
   ];
   return (<div className="login-shell grid lg:grid-cols-2">
     <OfflineBanner />

@@ -1,99 +1,147 @@
-// Login journey diagrams, clean pass: one focal object per step, big shapes,
-// big text, no chips or decorative clutter. Flat mist ground, Harbour Chain
-// tokens (navy, sky, logo green). Motion: none, the shapes carry it.
+// Login journey, wordless pass: no letters or numbers inside the scenes.
+// One connected story in MedLink identity: white and deep navy, sky,
+// logo-green chain links. Cute but clinical: rounded shapes, soft mist
+// discs, one focal object per step, a green link badge carries the order.
+// Step titles and copy live outside the SVG in App.tsx.
 import type { ReactNode } from 'react';
 
-const S = 3;
+const S = 3.5;
 
 function Frame({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <svg viewBox="0 0 320 190" role="img" aria-label={label} className="journey-diagram">
-      <rect width="320" height="190" rx="14" className="jd-mist" />
+    <svg viewBox="0 0 320 200" role="img" aria-label={label} className="journey-diagram">
+      <circle cx="160" cy="100" r="84" className="jd-mist" />
+      <circle cx="52" cy="42" r="7" className="jd-baby-soft" />
+      <circle cx="272" cy="52" r="5" className="jd-baby-soft" />
+      <circle cx="262" cy="162" r="8" className="jd-baby-soft" />
       {children}
     </svg>
   );
 }
 
+function CheckBadge({ cx, cy, r = 17 }: { cx: number; cy: number; r?: number }) {
+  return (
+    <g>
+      <circle cx={cx} cy={cy} r={r} className="jd-green" />
+      <circle cx={cx} cy={cy} r={r} fill="none" className="jd-stroke-paper" strokeWidth="3" />
+      <path d={`M${cx - r * .45} ${cy + r * .02} l${r * .34} ${r * .36} l${r * .58} ${-r * .66}`}
+        fill="none" className="jd-stroke-paper" strokeWidth="4"
+        strokeLinecap="round" strokeLinejoin="round" />
+    </g>
+  );
+}
+
 export function SignDiagram() {
   return (
-    <Frame label="Diagram: a signed prescription sheet with the doctor signature and a clinic stamp">
-      <rect x="100" y="18" width="120" height="154" rx="8" className="jd-paper jd-stroke-line" strokeWidth={S} />
-      <text x="116" y="48" fontSize="20" fontWeight="800" className="jd-navy-text">Rx</text>
-      <line x1="116" y1="66" x2="204" y2="66" className="jd-stroke-line" strokeWidth={S} strokeLinecap="round" />
-      <line x1="116" y1="84" x2="188" y2="84" className="jd-stroke-line" strokeWidth={S} strokeLinecap="round" />
-      <line x1="116" y1="102" x2="196" y2="102" className="jd-stroke-line" strokeWidth={S} strokeLinecap="round" />
-      <path d="M116 140 q10 -16 18 0 q8 14 16 -2 q7 -12 14 0" fill="none"
-        className="jd-stroke-navy" strokeWidth={S} strokeLinecap="round" />
-      <line x1="116" y1="152" x2="176" y2="152" className="jd-stroke-line" strokeWidth="2" strokeDasharray="4 4" />
-      <g transform="rotate(-12 198 138)">
-        <circle cx="198" cy="138" r="24" fill="none" className="jd-stroke-green" strokeWidth={S} />
-        <text x="198" y="143" textAnchor="middle" fontSize="11" fontWeight="800" className="jd-green-text">SIGNED</text>
+    <Frame label="Diagram: a prescription sheet signed with a pen and stamped with a green check">
+      <g transform="rotate(-4 150 100)">
+        <rect x="92" y="26" width="116" height="148" rx="14" className="jd-paper jd-stroke-line" strokeWidth={S} />
+        <rect x="92" y="26" width="116" height="30" rx="14" className="jd-navy" />
+        <circle cx="116" cy="41" r="7" fill="none" className="jd-stroke-baby" strokeWidth="3" />
+        <circle cx="130" cy="41" r="7" fill="none" className="jd-stroke-green-bright" strokeWidth="3" />
+        <g transform="rotate(-24 150 82)">
+          <rect x="118" y="74" width="64" height="17" rx="8.5" className="jd-sky-soft jd-stroke-sky" strokeWidth="3" />
+          <path d="M150 74 v17" className="jd-stroke-sky" strokeWidth="3" />
+        </g>
+        <line x1="112" y1="112" x2="188" y2="112" className="jd-stroke-line" strokeWidth="5" strokeLinecap="round" />
+        <line x1="112" y1="128" x2="168" y2="128" className="jd-stroke-line" strokeWidth="5" strokeLinecap="round" />
+        <path d="M112 156 q9 -15 17 0 q8 13 15 -2 q7 -11 13 0" fill="none"
+          className="jd-stroke-navy" strokeWidth={S} strokeLinecap="round" />
       </g>
+      <g transform="rotate(28 226 128)">
+        <rect x="218" y="72" width="15" height="78" rx="7.5" className="jd-sky" />
+        <path d="M218 140 l7.5 20 l7.5 -20 z" className="jd-navy" />
+        <rect x="218" y="72" width="15" height="16" rx="7.5" className="jd-navy" />
+      </g>
+      <CheckBadge cx={214} cy={158} r={19} />
     </Frame>
   );
 }
 
 export function LabDiagram() {
   return (
-    <Frame label="Diagram: a lab flask and a result card showing HbA1c 8.1 percent, issued by the lab">
-      <path d="M62 34 h36 M70 34 v34 l-26 66 a10 10 0 0 0 9 14 h54 a10 10 0 0 0 9 -14 l-26 -66 V34"
+    <Frame label="Diagram: a lab flask sending a result card with a trend and a green check">
+      <path d="M74 30 h44 M84 30 v40 l-30 78 a14 14 0 0 0 13 19 h58 a14 14 0 0 0 13 -19 l-30 -78 V30"
         fill="none" className="jd-stroke-navy" strokeWidth={S} strokeLinejoin="round" strokeLinecap="round" />
-      <path d="M56 112 h48 l12 22 a10 10 0 0 1 -9 14 H53 a10 10 0 0 1 -9 -14 z" className="jd-sky-soft" />
-      <circle cx="72" cy="128" r="5" className="jd-sky" />
-      <circle cx="90" cy="138" r="4" className="jd-sky" />
-      <path d="M132 95 h34 M156 84 l12 11 l-12 11" fill="none"
-        className="jd-stroke-green" strokeWidth={S + 1} strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="182" y="42" width="112" height="106" rx="10" className="jd-paper jd-stroke-line" strokeWidth={S} />
-      <text x="198" y="72" fontSize="15" fontWeight="700" className="jd-muted-text">HbA1c</text>
-      <text x="198" y="106" fontSize="30" fontWeight="800" className="jd-navy-text">8.1%</text>
-      <circle cx="198" cy="128" r="7" className="jd-green" />
-      <path d="M194.5 128.5 l2.6 2.6 l4.6 -5.2" fill="none" className="jd-stroke-paper"
-        strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-      <text x="211" y="133" fontSize="12.5" fontWeight="700" className="jd-green-text">Issued by lab</text>
+      <path d="M66 116 h60 l12 32 a14 14 0 0 1 -13 19 H67 a14 14 0 0 1 -13 -19 z" className="jd-sky-soft" />
+      <circle cx="84" cy="140" r="6" className="jd-sky" />
+      <circle cx="104" cy="152" r="4.5" className="jd-sky" />
+      <circle cx="94" cy="128" r="3.5" className="jd-baby" />
+      <g className="jd-green">
+        <circle cx="158" cy="100" r="4" />
+        <circle cx="176" cy="100" r="4" />
+      </g>
+      <path d="M190 88 l14 12 l-14 12" fill="none" className="jd-stroke-green"
+        strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="214" y="44" width="82" height="112" rx="14" className="jd-paper jd-stroke-line" strokeWidth={S} />
+      <rect x="228" y="108" width="54" height="30" rx="6" className="jd-green-soft" />
+      <polyline points="230,72 246,86 260,78 280,112" fill="none"
+        className="jd-stroke-sky" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="230" cy="72" r="5" className="jd-navy" />
+      <circle cx="246" cy="86" r="5" className="jd-navy" />
+      <circle cx="260" cy="78" r="5" className="jd-navy" />
+      <circle cx="280" cy="112" r="6.5" className="jd-green" />
+      <CheckBadge cx={288} cy={152} r={16} />
     </Frame>
   );
 }
 
 export function RecordDiagram() {
   return (
-    <Frame label="Diagram: a patient record timeline with visit, prescription and result, beside a results trend">
-      <line x1="64" y1="36" x2="64" y2="154" className="jd-stroke-line" strokeWidth={S} strokeLinecap="round" />
-      <circle cx="64" cy="44" r="11" className="jd-paper jd-stroke-navy" strokeWidth={S} />
-      <circle cx="64" cy="95" r="11" className="jd-paper jd-stroke-sky" strokeWidth={S} />
-      <circle cx="64" cy="146" r="11" className="jd-green" />
-      <text x="88" y="50" fontSize="15" fontWeight="700" className="jd-ink">Visit</text>
-      <text x="88" y="101" fontSize="15" fontWeight="700" className="jd-ink">Prescription</text>
-      <text x="88" y="152" fontSize="15" fontWeight="700" className="jd-ink">Result</text>
-      <rect x="196" y="44" width="96" height="102" rx="10" className="jd-paper jd-stroke-line" strokeWidth={S} />
-      <rect x="208" y="96" width="72" height="26" className="jd-green-soft" />
-      <polyline points="210,66 232,80 252,74 278,104" fill="none"
-        className="jd-stroke-sky" strokeWidth={S + 1} strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="278" cy="104" r="6" className="jd-navy" />
-      <text x="244" y="136" textAnchor="middle" fontSize="12.5" fontWeight="700" className="jd-muted-text">Trend</text>
+    <Frame label="Diagram: a patient record folder with linked timeline nodes and a results trend">
+      <path d="M70 52 a12 12 0 0 1 12 -12 h34 l14 16 h108 a12 12 0 0 1 12 12 v88 a12 12 0 0 1 -12 12 H82 a12 12 0 0 1 -12 -12 z"
+        className="jd-paper jd-stroke-line" strokeWidth={S} strokeLinejoin="round" />
+      <path d="M70 72 h180 v84 a12 12 0 0 1 -12 12 H82 a12 12 0 0 1 -12 -12 z" className="jd-mist-2" />
+      <line x1="104" y1="92" x2="104" y2="146" className="jd-stroke-baby" strokeWidth="4" strokeLinecap="round" />
+      <circle cx="104" cy="92" r="12" className="jd-paper jd-stroke-navy" strokeWidth={S} />
+      <circle cx="104" cy="119" r="12" className="jd-paper jd-stroke-sky" strokeWidth={S} />
+      <circle cx="104" cy="146" r="12" className="jd-green" />
+      <line x1="128" y1="92" x2="168" y2="92" className="jd-stroke-line" strokeWidth="6" strokeLinecap="round" />
+      <line x1="128" y1="119" x2="182" y2="119" className="jd-stroke-line" strokeWidth="6" strokeLinecap="round" />
+      <line x1="128" y1="146" x2="158" y2="146" className="jd-stroke-line" strokeWidth="6" strokeLinecap="round" />
+      <rect x="196" y="88" width="42" height="58" rx="9" className="jd-paper jd-stroke-line" strokeWidth="3" />
+      <rect x="203" y="122" width="28" height="16" rx="4" className="jd-green-soft" />
+      <polyline points="204,104 214,112 222,106 231,124" fill="none"
+        className="jd-stroke-sky" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="231" cy="124" r="4.5" className="jd-green" />
+      <g fill="none" strokeWidth="4">
+        <circle cx="238" cy="52" r="11" className="jd-stroke-baby" />
+        <circle cx="254" cy="52" r="11" className="jd-stroke-green" />
+      </g>
     </Frame>
   );
 }
 
 export function ShareDiagram({ qr }: { qr?: string }) {
   return (
-    <Frame label="Diagram: a phone showing a share QR code that expires in 24 hours and can be revoked">
-      <rect x="72" y="16" width="88" height="158" rx="14" className="jd-navy" />
-      <rect x="82" y="34" width="68" height="104" rx="6" className="jd-paper" />
+    <Frame label="Diagram: a phone with a share QR code, a clock for expiry, and a shield for control">
+      <rect x="104" y="18" width="92" height="164" rx="18" className="jd-navy" />
+      <rect x="114" y="36" width="72" height="116" rx="9" className="jd-paper" />
       {qr
-        ? <image href={qr} x="86" y="38" width="60" height="60" />
+        ? <image href={qr} x="121" y="43" width="58" height="58" />
         : <g className="jd-navy">
-            <rect x="90" y="42" width="16" height="16" /><rect x="126" y="42" width="16" height="16" />
-            <rect x="90" y="78" width="16" height="16" /><rect x="114" y="66" width="10" height="10" />
-            <rect x="128" y="82" width="12" height="12" />
+            <rect x="123" y="45" width="18" height="18" rx="3" />
+            <rect x="159" y="45" width="18" height="18" rx="3" />
+            <rect x="123" y="81" width="18" height="18" rx="3" />
+            <rect x="150" y="72" width="11" height="11" rx="2" />
+            <rect x="165" y="88" width="12" height="12" rx="2" />
           </g>}
-      <text x="116" y="122" textAnchor="middle" fontSize="13" fontWeight="800" className="jd-navy-text">Share</text>
-      <circle cx="116" cy="156" r="5" className="jd-baby" />
-      <circle cx="212" cy="66" r="26" className="jd-paper jd-stroke-sky" strokeWidth={S} />
-      <path d="M212 52 v14 l10 7" fill="none" className="jd-stroke-sky"
+      <g fill="none" strokeWidth="4">
+        <circle cx="140" cy="128" r="10" className="jd-stroke-baby" />
+        <circle cx="155" cy="128" r="10" className="jd-stroke-green" />
+      </g>
+      <circle cx="150" cy="166" r="5" className="jd-baby" />
+      <circle cx="232" cy="66" r="27" className="jd-paper jd-stroke-sky" strokeWidth={S} />
+      <path d="M232 50 v16 l12 8" fill="none" className="jd-stroke-sky"
         strokeWidth={S} strokeLinecap="round" strokeLinejoin="round" />
-      <text x="212" y="112" textAnchor="middle" fontSize="14" fontWeight="800" className="jd-ink">24h expiry</text>
-      <rect x="172" y="128" width="80" height="34" rx="17" className="jd-paper jd-stroke-danger" strokeWidth={S} />
-      <text x="212" y="151" textAnchor="middle" fontSize="14" fontWeight="800" className="jd-danger-text">Revoke</text>
+      <path d="M232 108 l26 10 v22 c0 20 -11 32 -26 40 c-15 -8 -26 -20 -26 -40 v-22 z"
+        className="jd-paper jd-stroke-green" strokeWidth={S} strokeLinejoin="round" />
+      <path d="M220 144 l9 9 l17 -19" fill="none" className="jd-stroke-green"
+        strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+      <g>
+        <circle cx="82" cy="148" r="17" className="jd-paper jd-stroke-danger" strokeWidth={S} />
+        <path d="M71 137 l22 22" className="jd-stroke-danger" strokeWidth={S} strokeLinecap="round" />
+      </g>
     </Frame>
   );
 }

@@ -251,21 +251,21 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
   const journey = [
     { n: 1, diagram: <SignDiagram />,
       title: 'Doctor signs the visit',
-      line: 'With your consent, the visit is recorded, AI drafts the note and prescription, the doctor edits and signs.' },
+      line: 'With consent, AI drafts the note and prescription. The doctor edits and signs.' },
     { n: 2, diagram: <LabDiagram />,
       title: 'Lab delivers the result',
-      line: 'The signed lab request reaches the lab live. The result is issued by the lab, with its upload time.' },
+      line: 'The signed request reaches the lab live. Results show the lab and upload time.' },
     { n: 3, diagram: <RecordDiagram />,
       title: 'It lands in your record',
-      line: 'Visits, prescriptions and results in one timeline you own, with trends and reference ranges.' },
+      line: 'Visits, prescriptions and results in one timeline you own, with trends.' },
     { n: 4, diagram: <ShareDiagram qr={journeyQr} />,
       title: 'You share by QR',
-      line: 'Share with any doctor by QR, with an expiry you choose. Every view is logged, revoke any time.' },
+      line: 'Share by QR with an expiry you choose. Every view is logged.' },
   ];
-  return (<div className="min-h-dvh grid lg:grid-cols-2">
+  return (<div className="login-shell grid lg:grid-cols-2">
     <section className="journey-panel on-navy" aria-label="How MedLink works">
       <div className="journey-head">
-        <Logo size={40} />
+        <Logo size={34} />
         <div>
           <h2>One connected history, from visit to lab result.</h2>
           <p>For patients, doctors and labs. Free for patients.
@@ -292,10 +292,10 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
       </p>
       <p className="journey-credits">Sample data only.</p>
     </section>
-    <div className="grid place-items-center px-5 py-10">
-      <div className="w-full max-w-md space-y-5">
+    <div className="login-form-wrap grid place-items-center px-5 py-6">
+      <div className="login-card w-full max-w-md space-y-4">
         <div>
-          <h1 className="text-3xl font-bold" style={{ letterSpacing: '-.015em' }}>
+          <h1 className="login-title text-2xl font-bold" style={{ letterSpacing: '-.015em' }}>
             {mode === 'signin' ? 'Sign in' : 'Create your account'}</h1>
           <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
             {mode === 'signin'
@@ -305,7 +305,7 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
         {notice && <p className="text-sm rounded-xl border px-4 py-3" role="status"
           style={{ borderColor: 'var(--line)', background: 'var(--mist-2)' }}>{notice}</p>}
         {mode === 'signin' ? <>
-        <form className="space-y-4" onSubmit={realLogin}>
+        <form className="space-y-3" onSubmit={realLogin}>
           <label className="block text-sm font-medium">Email
             <input className="input mt-1" type="email" autoComplete="username" placeholder="doctor@example.com"
               value={email} onChange={e => setEmail(e.target.value)} /></label>
@@ -319,7 +319,7 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
           onClick={() => { setMode('signup'); setNotice(''); }}>
           New to MedLink? Sign up</button>
         </> : <>
-        <form className="space-y-4" onSubmit={realSignup}>
+        <form className="space-y-3" onSubmit={realSignup}>
           <label className="block text-sm font-medium">
             {signupRole === 'lab' ? 'Lab name' : 'Full name'}
             <input className="input mt-1" type="text" autoComplete="name"
@@ -356,11 +356,11 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
           onClick={() => { setMode('signin'); setNotice(''); }}>
           Already have an account? Sign in</button>
         </>}
-        <ul className="grid grid-cols-3 gap-2 pt-4 text-center text-xs font-semibold"
+        <ul className="grid grid-cols-3 gap-2 pt-3 text-center text-xs font-semibold"
           style={{ borderTop: '1px solid var(--line)', color: 'var(--navy)' }}>
-          <li className="rounded-xl px-2 py-3" style={{ background: 'var(--mist)' }}>Signed visits only</li>
-          <li className="rounded-xl px-2 py-3" style={{ background: 'var(--mist)' }}>Results from the lab</li>
-          <li className="rounded-xl px-2 py-3" style={{ background: 'var(--mist)' }}>You control sharing</li>
+          <li className="rounded-xl px-2 py-2" style={{ background: 'var(--mist)' }}>Signed visits only</li>
+          <li className="rounded-xl px-2 py-2" style={{ background: 'var(--mist)' }}>Results from the lab</li>
+          <li className="rounded-xl px-2 py-2" style={{ background: 'var(--mist)' }}>You control sharing</li>
         </ul>
         {toast && <p className="text-sm font-medium" role="status">{toast}</p>}
       </div>

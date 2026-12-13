@@ -1,12 +1,123 @@
+/* Hallmark stamp: app screen, custom direction (white + deep navy blocks, sky accent, logo greens), dial ENERGY 1 / RHYTHM 2 / MOTION 1.
+   Critique: clinical tool, so calm surfaces, one focal action per screen, photos only where they name the place of work.
+   waive 7b: pure white is the user's explicit direction (white and deep navy as clear blocks). */
 @tailwind base; @tailwind components; @tailwind utilities;
-body { @apply bg-navy-900 text-white antialiased; }
-.card { @apply bg-navy-800 border border-sky2-400/20 rounded-2xl p-5; }
-.btn { @apply bg-sky2-400 text-navy-900 font-semibold rounded-xl px-4 py-2 disabled:opacity-40 hover:bg-sky2-300 transition; }
-.btn-ghost { @apply border border-sky2-400/40 text-sky2-200 rounded-xl px-4 py-2 hover:bg-navy-700 transition; }
-.input { @apply bg-navy-900 border border-sky2-400/30 rounded-xl px-3 py-2 w-full text-white; }
-@keyframes wave { 0%,100%{transform:scaleY(.3)} 50%{transform:scaleY(1)} }
-.wave-bar { animation: wave .7s ease-in-out infinite; transform-origin: center; }
-@media (prefers-reduced-motion: reduce) { .wave-bar { animation: none; } }
 
-:focus-visible { outline: 3px solid #7dd3fc; outline-offset: 2px; border-radius: 6px; }
-input[type='checkbox'] { width: 1.1rem; height: 1.1rem; accent-color: #38bdf8; }
+:root {
+  --navy: #0a1c38;
+  --navy-2: #12315e;
+  --paper: #ffffff;
+  --mist: #eef4fb;
+  --mist-2: #f7fafd;
+  --ink: #10233f;
+  --muted: #3d5878;
+  --sky: #0369a1;
+  --sky-bright: #38bdf8;
+  --baby: #a5d8ff;
+  --green: #176b47;
+  --green-bright: #7fd6ac;
+  --line: #cfdfef;
+  --danger: #b91c1c;
+  --navy-line: rgba(165, 216, 255, .45);
+  --disabled-fill: #dbe6f2;
+  --disabled-ink: #3d5878;
+  --toast-shadow: 0 10px 30px rgba(10, 28, 56, .35);
+  --radius: 14px;
+  --radius-s: 10px;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+html, body { overflow-x: clip; }
+body { background: var(--paper); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+button, a, select, label, input[type='checkbox'], input[type='file'] { cursor: pointer; }
+button:disabled, [aria-disabled='true'] { cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; border-radius: 6px; }
+.on-navy :focus-visible, .app-header :focus-visible, .section-nav :focus-visible { outline-color: var(--sky-bright); }
+input[type='checkbox'] { width: 1.15rem; height: 1.15rem; accent-color: var(--navy); flex: none; }
+
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 44px;
+  background: var(--navy); color: var(--paper); font-weight: 600; border: 1px solid var(--navy);
+  border-radius: var(--radius-s); padding: .55rem 1.1rem; transition: background-color .15s ease; }
+.btn:hover:not(:disabled) { background: var(--navy-2); }
+.btn:disabled { background: var(--disabled-fill); color: var(--disabled-ink); border-color: var(--disabled-fill); cursor: not-allowed; }
+.btn:active:not(:disabled), .btn-ghost:active:not(:disabled) { transform: translateY(1px); }
+.section-nav button:active { transform: translateY(1px); }
+.btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 44px;
+  background: var(--paper); color: var(--navy); font-weight: 550; border: 1px solid var(--line);
+  border-radius: var(--radius-s); padding: .55rem 1.1rem; transition: background-color .15s ease, border-color .15s ease; }
+.btn-ghost:hover:not(:disabled) { background: var(--mist); border-color: var(--sky); }
+.input { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-s);
+  padding: .6rem .8rem; width: 100%; min-height: 44px; color: var(--ink); }
+.input::placeholder { color: var(--muted); }
+.input:focus { border-color: var(--sky); outline: 3px solid var(--baby); outline-offset: 0; }
+textarea.input { min-height: auto; }
+
+/* Shell: deep navy header block over white content. */
+.app-header { background: var(--navy); color: var(--paper); }
+.app-header .btn-ghost { background: transparent; color: var(--paper); border-color: var(--navy-line); min-height: 40px; }
+.app-header .btn-ghost:hover { background: var(--navy-2); border-color: var(--sky-bright); }
+.logo-link { color: var(--green); }
+.on-navy .logo-link { color: var(--green-bright); }
+.mode-chip { border: 1px solid var(--navy-line); color: var(--baby); border-radius: 999px; padding: .2rem .65rem; font-size: .75rem; font-weight: 600; white-space: nowrap; }
+
+/* Role band: real photo naming the place of work, beside the section guide. */
+.role-band { display: grid; grid-template-columns: minmax(0, 1fr); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--mist-2); }
+.role-band img { width: 100%; height: 7rem; object-fit: cover; display: block; }
+.role-band .band-text { padding: 1rem 1.25rem; align-self: center; }
+@media (min-width: 768px) {
+  .role-band { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .role-band img { height: 100%; min-height: 8.5rem; order: 2; }
+}
+
+/* Section nav: navy rail on desktop, navy scroll row on mobile.
+   Current section is marked by shape (white block, green inset bar) and weight, not color alone. */
+.section-nav { background: var(--navy); color: var(--paper); border-radius: var(--radius); padding: .5rem; display: flex; gap: .25rem;
+  overflow-x: auto; scrollbar-width: none; }
+.section-nav::-webkit-scrollbar { display: none; }
+.section-nav button { display: flex; align-items: center; gap: .5rem; white-space: nowrap; text-align: left;
+  min-height: 44px; padding: .55rem .9rem; border-radius: var(--radius-s); color: var(--baby);
+  font-weight: 500; transition: background-color .15s ease, color .15s ease; }
+.section-nav button:hover { background: var(--navy-2); color: var(--paper); }
+.section-nav button[aria-current='page'] { background: var(--paper); color: var(--navy); font-weight: 700;
+  box-shadow: inset 4px 0 0 var(--green); }
+.section-nav .badge { font-size: .72rem; font-weight: 700; border-radius: 999px; padding: .05rem .5rem;
+  background: var(--navy-2); color: var(--baby); }
+.section-nav button[aria-current='page'] .badge { background: var(--mist); color: var(--sky); }
+@media (min-width: 768px) {
+  .section-nav { flex-direction: column; overflow: visible; padding: .75rem; }
+  .section-nav button { white-space: normal; width: 100%; justify-content: space-between; }
+  .nav-group-label { color: var(--baby); font-size: .8rem; font-weight: 600; padding: .35rem .9rem .5rem; }
+}
+.nav-group-label { display: none; }
+@media (min-width: 768px) { .nav-group-label { display: block; } }
+
+/* Login: photo block beside the form; navy caption carries logo and credit. */
+.login-photo { position: relative; min-height: 11rem; }
+.login-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 65% 35%; display: block; }
+.login-caption { position: absolute; left: 0; right: 0; bottom: 0; background: var(--navy); color: var(--paper);
+  padding: .9rem 1.25rem; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
+@media (min-width: 1024px) { .login-photo { min-height: 100dvh; } }
+
+/* Legacy dark-theme utilities, remapped inside the white content area so
+   existing screens read with AA contrast on white. Navy blocks keep their own colors. */
+.shell-main .text-sky2-200, .shell-main .text-baby, .shell-main .text-sky2-200\/70 { color: var(--muted); }
+.shell-main .text-sky2-300 { color: var(--sky); }
+.shell-main .text-white { color: var(--ink); }
+.shell-main .text-red-300 { color: var(--danger); }
+.shell-main .bg-navy-700 { background: var(--mist); }
+.shell-main .bg-navy-900\/40 { background: var(--mist-2); }
+.shell-main .bg-sky2-400 { background: var(--sky-bright); }
+.shell-main .border-sky2-400\/25, .shell-main .border-sky2-400\/30 { border-color: var(--line); }
+.shell-main .ring-sky2-400 { --tw-ring-color: var(--sky); }
+.shell-main .ring-emerald-300\/50, .shell-main .ring-emerald-300\/40, .shell-main .ring-emerald-300\/60 { --tw-ring-color: var(--green); }
+.shell-main h2 { letter-spacing: -.015em; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
+.shell-main h3 { font-size: 1.02rem; }
+.signed-note { background: var(--mist); border: 1px solid var(--line); border-left: 4px solid var(--green);
+  border-radius: var(--radius-s); padding: .75rem 1rem; }
+
+@keyframes wave { 0%,100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+.wave-bar { animation: wave .7s ease-in-out infinite; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) {
+  .wave-bar, .animate-pulse { animation: none; }
+  .btn, .btn-ghost, .section-nav button { transition: none; }
+}

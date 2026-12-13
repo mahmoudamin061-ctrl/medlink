@@ -385,12 +385,6 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
           onClick={() => { setMode('signin'); setNotice(''); setFormError(''); }}>
           Already have an account? Sign in</button>
         </>}
-        <ul className="grid grid-cols-3 gap-2 pt-3 text-center text-xs font-semibold"
-          style={{ borderTop: '1px solid var(--line)', color: 'var(--navy)' }}>
-          <li className="rounded-xl px-2 py-2" style={{ background: 'var(--mist)' }}>Signed visits only</li>
-          <li className="rounded-xl px-2 py-2" style={{ background: 'var(--mist)' }}>Results from the lab</li>
-          <li className="rounded-xl px-2 py-2" style={{ background: 'var(--mist)' }}>You control sharing</li>
-        </ul>
         {toast && <p className="text-sm font-medium" role="status">{toast}</p>}
       </div>
     </div>
@@ -608,7 +602,7 @@ function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => 
             <input className="input" placeholder="Medicine" value={newMed.name} onChange={e => setNewMed({ ...newMed, name: e.target.value })} />
             <input className="input" placeholder="Dose" value={newMed.dose} onChange={e => setNewMed({ ...newMed, dose: e.target.value })} />
             <input className="input" placeholder="Frequency" value={newMed.frequency} onChange={e => setNewMed({ ...newMed, frequency: e.target.value })} />
-            <button className="btn-ghost" onClick={() => newMed.name && setS(p => ({ ...p, meds: [...p.meds, newMed] }))}>Add</button></div></div>
+            <button className="btn-ghost" onClick={() => newMed.name && setS(p => ({ ...p, meds: [...p.meds, newMed] }))}>Add medicine</button></div></div>
         <div>
           <span className="text-sm font-medium">Lab request, quick pick</span>
           <div className="chip-row mt-1">
@@ -1236,7 +1230,7 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
             <input className="input" placeholder="Medicine" value={newMed.name} onChange={e => setNewMed({ ...newMed, name: e.target.value })} />
             <input className="input" placeholder="Dose" value={newMed.dose} onChange={e => setNewMed({ ...newMed, dose: e.target.value })} />
             <input className="input" placeholder="Frequency" value={newMed.frequency} onChange={e => setNewMed({ ...newMed, frequency: e.target.value })} />
-            <button className="btn-ghost" onClick={() => newMed.name && setMeds([...meds, newMed])}>Add</button></div></div>
+            <button className="btn-ghost" onClick={() => newMed.name && setMeds([...meds, newMed])}>Add medicine</button></div></div>
         <div>
           <span className="text-sm font-medium">Lab request, quick pick</span>
           <div className="chip-row mt-1">

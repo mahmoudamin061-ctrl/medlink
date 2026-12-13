@@ -504,3 +504,85 @@ body { font-size: 16px; line-height: 1.55; }
   .journey-more.open { display: grid; gap: .7rem; }
 }
 @media (min-width: 1024px) { .journey-toggle { display: none; } }
+
+/* Design pass 2026-12-13 (frontend-design + theme-factory custom theme
+   "Harbour Chain": Ocean Depths depth, Arctic Frost clarity, MedLink identity kept).
+   Palette, 6 named values: harbour navy #0a1c38, frost mist #e6eff8,
+   paper #ffffff, channel sky #0369a1, link green #176b47, ink #14273c.
+   Signature: the chain link as structure. Linked nodes carry navigation,
+   the record timeline spine, and the consent return. Everything else quiet.
+   Accessory removed: soft shadow on every card and the login trust chips
+   (the journey already says it). One orchestrated moment: section change. */
+:root {
+  --text-xs: .75rem; --text-s: .875rem; --text-m: 1rem;
+  --text-l: 1.25rem; --text-xl: 1.75rem;
+  --leading: 1.55; --leading-tight: 1.2;
+}
+body { font-size: var(--text-m); line-height: var(--leading); }
+.shell-main h2 { font-size: var(--text-l); line-height: var(--leading-tight); }
+.shell-main h3 { font-size: var(--text-m); line-height: 1.35; }
+.shell-main p { max-width: 68ch; }
+.shell-main .text-sm, .context-line { font-size: var(--text-s); }
+.shell-main .text-xs, .stat-note, .timeline-when { font-size: var(--text-xs); }
+.login-title { font-size: var(--text-xl); }
+.journey-head h2 { font-weight: 750; }
+.journey-step h3 { font-size: var(--text-m); }
+.journey-step p, .journey-consent { font-size: var(--text-s); }
+.journey-close { font-size: var(--text-l); line-height: 1.35; }
+.btn, .btn-ghost { font-size: var(--text-s); letter-spacing: .01em; }
+input, select, textarea { font-size: var(--text-m); }
+
+/* Quiet surfaces: hierarchy from blocks and borders, not floating cards.
+   Shadow reserved for things that truly lift: nav rail, chart, toast, palette. */
+.card, .role-band, .stat-strip { box-shadow: none; }
+.chart-card, .section-nav { box-shadow: var(--shadow-soft); }
+.role-band img { filter: none; }
+.btn { box-shadow: none; }
+.btn:hover:not(:disabled) { box-shadow: none; }
+.timeline-card { box-shadow: none; }
+
+/* Chain-link signature, with restraint. */
+.app-header { border-bottom: 3px solid var(--green); box-shadow: none; }
+.section-nav { position: relative; }
+@media (min-width: 768px) {
+  .section-nav button { position: relative; padding-inline-start: 2rem; }
+  .section-nav button::before {
+    content: ''; position: absolute; inset-inline-start: .8rem; top: 50%;
+    width: .62rem; height: .62rem; border-radius: 999px;
+    border: 2.5px solid var(--baby); transform: translateY(-50%);
+    background: transparent;
+  }
+  .section-nav button::after {
+    content: ''; position: absolute; inset-inline-start: 1.02rem; top: calc(50% + .45rem);
+    width: 2px; height: calc(100% - .55rem); background: var(--navy-line);
+  }
+  .section-nav button:last-child::after { display: none; }
+  .section-nav button[aria-current='page']::before {
+    border-color: var(--green); background: var(--green);
+    box-shadow: 0 0 0 3px var(--mist);
+  }
+  .section-nav button[aria-current='page'] { box-shadow: none; }
+}
+.context-line {
+  border-inline-start: 3px solid var(--green);
+  padding-inline-start: .75rem; line-height: 1.45;
+}
+.timeline-dot {
+  box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--line);
+}
+.timeline-step.kind-result .timeline-dot {
+  box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--green);
+}
+.journey-consent { border-style: dashed; }
+.nav-group-label { font-size: var(--text-s); letter-spacing: 0; }
+.chart-head h4 { font-size: var(--text-m); }
+.stat-value { font-size: var(--text-xl); line-height: var(--leading-tight); }
+.trend-latest b { font-size: var(--text-l); }
+
+/* Motion answers actions only: press, section change, toast, diagram cues.
+   No hover lift scattered across cards. */
+.journey-step:hover, .btn-ghost:hover:not(:disabled) { transform: none; }
+.section-enter { animation-duration: .28s; }
+@media (prefers-reduced-motion: reduce) {
+  .section-enter { animation: none; }
+}

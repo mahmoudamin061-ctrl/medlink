@@ -195,3 +195,12 @@ textarea.input { min-height: auto; }
 }
 
 .stat-value, .bar-value, .trend-latest, .chart-table td { font-variant-numeric: tabular-nums; }
+
+/* Sign up role choice: radio inside a label, focus ring on the label. */
+.role-choice:focus-within { outline: 3px solid var(--sky); outline-offset: 2px; }
+.status-chip { display: inline-block; font-size: .75rem; font-weight: 700;
+  border: 1px solid var(--line); border-radius: 999px; padding: .05rem .55rem;
+  background: var(--mist-2); color: var(--muted); text-transform: capitalize; }
+.status-chip.is-active { color: var(--green); border-color: var(--green); }
+.status-chip.is-pending { color: var(--sky); border-color: var(--sky); }
+.status-chip.is-rejected { color: var(--danger); border-color: var(--danger); }

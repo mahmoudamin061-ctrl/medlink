@@ -7,7 +7,7 @@ export const supabase: SupabaseClient | null = supabaseConfigured ? createClient
 // realtime: supabase.channel('lab-requests').on('postgres_changes',
 //   { event: 'INSERT', schema: 'public', table: 'lab_requests' }, handler).subscribe()
 export async function signIn(email: string, password: string) {
-  if (!supabase) throw new Error('Supabase not configured — demo mode');
+  if (!supabase) throw new Error('Supabase not configured, demo mode');
   return supabase.auth.signInWithPassword({ email, password });
 }
 export function subscribeLabRequests(onInsert: (row: unknown) => void) {

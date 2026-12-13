@@ -5,9 +5,12 @@ import { supabase } from './supabase';
 // decides access. Sample data only. No diagnosis or drug recommendations.
 
 export type LiveRole = 'doctor' | 'lab' | 'patient' | 'admin';
+export type SignupRole = 'patient' | 'doctor' | 'lab';
+export type ProfileStatus = 'active' | 'pending' | 'rejected';
 export type Profile = {
   id: string; role: LiveRole; display_name: string;
   clinic_id: string | null; lab_id: string | null;
+  status: ProfileStatus; created_at?: string;
 };
 export type PatientRow = { id: string; full_name: string; date_of_birth: string | null };
 export type VisitRow = {
@@ -52,7 +55,7 @@ export type AccessLogRow = {
 export const SAMPLE_LAB_ID = '22222222-2222-2222-2222-222222222222';
 
 function db() {
-  if (!supabase) throw new Error('Supabase is not configured — demo mode only.');
+  if (!supabase) throw new Error('Supabase is not configured, demo mode only.');
   return supabase;
 }
 function unwrap<T>(data: T | null, error: { message: string } | null): T {
@@ -63,17 +66,107 @@ export function readable(message: string): string {
   if (/row-level security/i.test(message))
     return 'Blocked by access rules (RLS): this account cannot do that for this record.';
   if (/visit must be signed/i.test(message))
-    return 'Nothing is sent unsigned — sign the visit first.';
+    return 'Nothing is sent unsigned, sign the visit first.';
   if (/Invalid login credentials/i.test(message))
-    return 'Wrong email or password for this account.';
+    return 'Wrong email or password for this account. Check both and try again.';
+  if (/already registered|already exists/i.test(message))
+    return 'That email already has an account. Sign in instead, or use another email.';
+  if (/password should be|weak password/i.test(message))
+    return 'That password is too weak. Use at least 8 characters.';
+  if (/email not confirmed/i.test(message))
+    return 'Confirm your email first: open the confirmation link we sent, then sign in.';
+  if (/rate limit|too many/i.test(message))
+    return 'Too many attempts for now. Wait a few minutes, then try again.';
+  if (/status/i.test(message) && /column|schema cache/i.test(message))
+    return 'Sign up is not enabled on the database yet (migration 0009). Ask the admin to run it, then try again.';
   return message;
 }
 
 // ---- Auth / profile ----
 export async function fetchProfile(uid: string): Promise<Profile> {
   const { data, error } = await db().from('profiles')
-    .select('id, role, display_name, clinic_id, lab_id').eq('id', uid).single();
-  return unwrap(data as Profile | null, error);
+    .select('id, role, display_name, clinic_id, lab_id, status, created_at')
+    .eq('id', uid).maybeSingle();
+  if (!error) {
+    if (!data) throw new Error('No MedLink profile for this account yet.');
+    return data as Profile;
+  }
+  // Before migration 0009 runs there is no status column; existing accounts
+  // keep working and count as active.
+  if (/status/i.test(error.message) && /column|schema cache/i.test(error.message)) {
+    const legacy = await db().from('profiles')
+      .select('id, role, display_name, clinic_id, lab_id').eq('id', uid).maybeSingle();
+    if (legacy.error) throw new Error(readable(legacy.error.message));
+    if (!legacy.data) throw new Error('No MedLink profile for this account yet.');
+    return { ...(legacy.data as Omit<Profile, 'status'>), status: 'active' };
+  }
+  throw new Error(readable(error.message));
+}
+
+type AuthUserLike = {
+  id: string;
+  user_metadata?: Record<string, unknown> | null;
+};
+
+/**
+ * Create the profile (and patient row) for a fresh sign up. Role and name
+ * travel in auth user_metadata, so this also works on the first sign in
+ * after email confirmation, when no session existed at sign up time.
+ * RLS (migration 0009) fixes the status per role: patient active,
+ * doctor/lab pending. Safe to call twice.
+ */
+export async function ensureProfile(user: AuthUserLike): Promise<Profile> {
+  try {
+    return await fetchProfile(user.id);
+  } catch (e) {
+    if (!(e instanceof Error) || !/No MedLink profile/.test(e.message)) throw e;
+  }
+  const meta = user.user_metadata ?? {};
+  const role = meta.medlink_role;
+  const name = typeof meta.medlink_name === 'string' ? meta.medlink_name.trim() : '';
+  if (role !== 'patient' && role !== 'doctor' && role !== 'lab')
+    throw new Error('No MedLink profile for this account yet.');
+  const ins = await db().from('profiles').insert({
+    id: user.id, role, display_name: name || 'MedLink user',
+    status: role === 'patient' ? 'active' : 'pending',
+  });
+  // A parallel auth-state load may have inserted first; that is fine.
+  if (ins.error && !/duplicate|already exists/i.test(ins.error.message))
+    throw new Error(readable(ins.error.message));
+  if (role === 'patient') {
+    const existing = await db().from('patients').select('id')
+      .eq('profile_id', user.id).maybeSingle();
+    if (!existing.data) {
+      const row = await db().from('patients').insert({
+        profile_id: user.id, full_name: name || 'MedLink patient',
+      });
+      if (row.error && !/duplicate|already exists/i.test(row.error.message))
+        throw new Error(readable(row.error.message));
+    }
+  }
+  return fetchProfile(user.id);
+}
+
+/**
+ * Sign up. Returns 'confirm-email' when Supabase requires email
+ * confirmation (no session yet; profile is created on first sign in via
+ * ensureProfile), or the created profile when a session starts at once.
+ */
+export async function signUpAccount(args: {
+  name: string; email: string; password: string; role: SignupRole;
+}): Promise<{ kind: 'confirm-email' } | { kind: 'profile'; profile: Profile }> {
+  const { data, error } = await db().auth.signUp({
+    email: args.email, password: args.password,
+    options: { data: { medlink_role: args.role, medlink_name: args.name } },
+  });
+  if (error) throw new Error(readable(error.message));
+  // Supabase returns a user with no identities when the email is taken and
+  // confirmation is on, to avoid leaking which emails exist.
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0)
+    throw new Error('That email already has an account. Sign in instead, or use another email.');
+  if (!data.session || !data.user) return { kind: 'confirm-email' };
+  const profile = await ensureProfile(data.user);
+  return { kind: 'profile', profile };
 }
 export async function myDoctorRowId(uid: string): Promise<string> {
   const { data, error } = await db().from('doctors').select('id').eq('profile_id', uid).single();
@@ -272,4 +365,166 @@ export async function myAccessLog(patientId: string): Promise<AccessLogRow[]> {
   const { data, error } = await db().from('access_log').select('*')
     .eq('patient_id', patientId).order('created_at', { ascending: false }).limit(50);
   return unwrap(data as AccessLogRow[] | null, error) ?? [];
+}
+
+// ---- Admin ----
+// Every query here relies on the is_admin() policies in migration 0009;
+// a non-admin account gets empty results or an RLS error, never data.
+export type AdminOverview = {
+  patients: number; doctors: number; labs: number; clinics: number;
+  visitsSigned: number; visitsDraft: number;
+  requestsPending: number; requestsDelivered: number;
+  sharesActive: number; pendingApprovals: number;
+};
+export type ClinicRow = { id: string; name: string; created_at: string };
+export type LabRow = { id: string; name: string; created_at: string };
+export type AuditRow = {
+  id: string; actor_id: string | null; action: string;
+  entity: string | null; entity_id: string | null; created_at: string;
+};
+
+async function countRows(
+  table: string,
+  // Postgrest filter builder; typed loosely, the query shape is fixed here.
+  filter?: (q: any) => any,
+): Promise<number> {
+  let q = db().from(table).select('id', { count: 'exact', head: true });
+  if (filter) q = filter(q);
+  const { count, error } = await q;
+  if (error) throw new Error(readable(error.message));
+  return count ?? 0;
+}
+
+export async function adminOverview(): Promise<AdminOverview> {
+  const now = new Date().toISOString();
+  const [patients, doctors, labs, clinics, visitsSigned, visitsDraft,
+    requestsPending, requestsDelivered, sharesActive, pendingApprovals] =
+    await Promise.all([
+      countRows('patients'),
+      countRows('doctors'),
+      countRows('labs'),
+      countRows('clinics'),
+      countRows('visits', q => q.eq('status', 'signed')),
+      countRows('visits', q => q.eq('status', 'draft')),
+      countRows('lab_requests', q => q.neq('status', 'delivered')),
+      countRows('lab_requests', q => q.eq('status', 'delivered')),
+      countRows('shares', q => q.is('revoked_at', null).gt('expires_at', now)),
+      countRows('profiles', q => q.eq('status', 'pending')),
+    ]);
+  return {
+    patients, doctors, labs, clinics, visitsSigned, visitsDraft,
+    requestsPending, requestsDelivered, sharesActive, pendingApprovals,
+  };
+}
+
+export async function adminProfiles(): Promise<Profile[]> {
+  const { data, error } = await db().from('profiles')
+    .select('id, role, display_name, clinic_id, lab_id, status, created_at')
+    .order('created_at', { ascending: false });
+  return unwrap(data as Profile[] | null, error) ?? [];
+}
+export async function adminClinics(): Promise<ClinicRow[]> {
+  const { data, error } = await db().from('clinics')
+    .select('id, name, created_at').order('name');
+  return unwrap(data as ClinicRow[] | null, error) ?? [];
+}
+export async function adminLabs(): Promise<LabRow[]> {
+  const { data, error } = await db().from('labs')
+    .select('id, name, created_at').order('name');
+  return unwrap(data as LabRow[] | null, error) ?? [];
+}
+export async function adminActivity(): Promise<{
+  audit: AuditRow[]; access: AccessLogRow[];
+}> {
+  const [audit, access] = await Promise.all([
+    db().from('audit_log').select('*')
+      .order('created_at', { ascending: false }).limit(50),
+    db().from('access_log').select('*')
+      .order('created_at', { ascending: false }).limit(50),
+  ]);
+  return {
+    audit: unwrap(audit.data as AuditRow[] | null, audit.error) ?? [],
+    access: unwrap(access.data as AccessLogRow[] | null, access.error) ?? [],
+  };
+}
+
+async function audit(adminId: string, action: string, entity: string, entityId: string) {
+  // Best effort: the admin action already succeeded, a failed log line
+  // should not undo it in the UI.
+  await db().from('audit_log').insert({
+    actor_id: adminId, action, entity, entity_id: entityId,
+  });
+}
+
+/**
+ * Approve a pending doctor or lab. Doctor: creates the doctors row linked
+ * by profile_id (clinic optional). Lab: creates the labs row and links it
+ * on the profile. Then flips status to active. Safe to retry.
+ */
+export async function approveProfile(args: {
+  adminId: string; profile: Profile; clinicId?: string | null;
+}): Promise<void> {
+  const p = args.profile;
+  if (p.role === 'doctor') {
+    const existing = await db().from('doctors').select('id')
+      .eq('profile_id', p.id).maybeSingle();
+    if (!existing.data) {
+      const ins = await db().from('doctors').insert({
+        profile_id: p.id, full_name: p.display_name,
+        clinic_id: args.clinicId || null,
+      });
+      if (ins.error) throw new Error(readable(ins.error.message));
+    }
+    const upd = await db().from('profiles')
+      .update({ status: 'active', clinic_id: args.clinicId || null })
+      .eq('id', p.id).select('id');
+    if (upd.error) throw new Error(readable(upd.error.message));
+    if (!upd.data?.length)
+      throw new Error('Approval did not apply. Check this account is an active admin, then try again.');
+  } else if (p.role === 'lab') {
+    let labId = p.lab_id;
+    if (!labId) {
+      const ins = await db().from('labs').insert({ name: p.display_name })
+        .select('id').single();
+      labId = unwrap(ins.data as { id: string } | null, ins.error).id;
+      // Link first, activate second, so a retry reuses this lab row.
+      const link = await db().from('profiles').update({ lab_id: labId })
+        .eq('id', p.id).select('id');
+      if (link.error) throw new Error(readable(link.error.message));
+    }
+    const upd = await db().from('profiles').update({ status: 'active' })
+      .eq('id', p.id).select('id');
+    if (upd.error) throw new Error(readable(upd.error.message));
+    if (!upd.data?.length)
+      throw new Error('Approval did not apply. Check this account is an active admin, then try again.');
+  } else {
+    throw new Error('Only doctor and lab accounts need approval.');
+  }
+  await audit(args.adminId, `approve_${p.role}`, 'profiles', p.id);
+}
+
+export async function rejectProfile(args: {
+  adminId: string; profile: Profile;
+}): Promise<void> {
+  const upd = await db().from('profiles').update({ status: 'rejected' })
+    .eq('id', args.profile.id).select('id');
+  if (upd.error) throw new Error(readable(upd.error.message));
+  if (!upd.data?.length)
+    throw new Error('Rejection did not apply. Check this account is an active admin, then try again.');
+  await audit(args.adminId, `reject_${args.profile.role}`, 'profiles', args.profile.id);
+}
+
+export async function addClinic(adminId: string, name: string): Promise<ClinicRow> {
+  const { data, error } = await db().from('clinics').insert({ name })
+    .select('id, name, created_at').single();
+  const row = unwrap(data as ClinicRow | null, error);
+  await audit(adminId, 'add_clinic', 'clinics', row.id);
+  return row;
+}
+export async function addLab(adminId: string, name: string): Promise<LabRow> {
+  const { data, error } = await db().from('labs').insert({ name })
+    .select('id, name, created_at').single();
+  const row = unwrap(data as LabRow | null, error);
+  await audit(adminId, 'add_lab', 'labs', row.id);
+  return row;
 }

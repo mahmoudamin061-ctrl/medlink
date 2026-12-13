@@ -10,12 +10,16 @@ import { DEMO_ACCOUNTS, READY_TRANSCRIPT, READY_DRAFT, type Role } from './lib/d
 import { supabase, supabaseConfigured, signIn } from './lib/supabase';
 import { canSendToLab, signVisit, sendLabRequest } from './lib/rules.js';
 import {
-  fetchProfile, myDoctorRowId, myPatientRow, doctorPatients, patientTimeline,
+  fetchProfile, ensureProfile, signUpAccount,
+  myDoctorRowId, myPatientRow, doctorPatients, patientTimeline,
   doctorResults, doctorOverview, myDoctors,
   signAndSendVisit, labRequests, labDeliveredResults, deliverResult,
   subscribeLabRequestsLive, subscribeRecordLive,
   createShare, revokeShare, myShares, myAccessLog, readable,
+  adminOverview, adminProfiles, adminClinics, adminLabs, adminActivity,
+  approveProfile, rejectProfile, addClinic, addLab,
   type Profile, type PatientRow, type LabRequestRow, type LabResultRow,
+  type SignupRole,
 } from './lib/live';
 
 type Med = { name: string; dose: string; frequency: string };
@@ -42,15 +46,17 @@ export default function App() {
   useEffect(() => {
     if (!supabase) return;
     let alive = true;
-    const load = async (uid: string | undefined) => {
-      if (!uid) { if (alive) { setProfile(null); setChecking(false); } return; }
-      try { const p = await fetchProfile(uid); if (alive) { setProfile(p); setProfileError(''); } }
+    const load = async (user: { id: string; user_metadata?: Record<string, unknown> } | undefined) => {
+      if (!user) { if (alive) { setProfile(null); setChecking(false); } return; }
+      // ensureProfile also provisions a fresh sign up on first sign in
+      // (for example after email confirmation), using signup metadata.
+      try { const p = await ensureProfile(user); if (alive) { setProfile(p); setProfileError(''); } }
       catch (e) { if (alive) setProfileError(readable(e instanceof Error ? e.message : 'Profile load failed')); }
       finally { if (alive) setChecking(false); }
     };
-    void supabase.auth.getSession().then(({ data }) => load(data.session?.user.id));
+    void supabase.auth.getSession().then(({ data }) => load(data.session?.user));
     const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => {
-      if (session?.user.id) void load(session.user.id);
+      if (session?.user) void load(session.user);
       else if (alive) { setProfile(null); setChecking(false); }
     });
     return () => { alive = false; sub.subscription.unsubscribe(); };
@@ -73,6 +79,12 @@ export default function App() {
         <button className="btn-ghost" onClick={signOut}>Sign out</button>
       </div></div></div>);
   if (!role && !profile) return <Login onPick={setRole} say={say} toast={toast} />;
+  if (profile && profile.status !== 'active') return (
+    <PendingApproval profile={profile} toast={toast} say={say} onSignOut={signOut}
+      onRefresh={async () => {
+        try { setProfile(await fetchProfile(profile.id)); }
+        catch (e) { say(readable(e instanceof Error ? e.message : 'Status check failed')); }
+      }} />);
   const liveRole = profile?.role;
   const activeRole = liveRole ?? role;
   const band = activeRole === 'doctor'
@@ -87,6 +99,10 @@ export default function App() {
     ? { src: patientPhone, w: 1400, h: 788,
         alt: 'Patient checking health readings on a phone',
         text: 'My Record, My Results, My Prescriptions, My Doctors, and Sharing. You control who sees your record.' }
+    : activeRole === 'admin'
+    ? { src: clinicReception, w: 1400, h: 844,
+        alt: 'Clinic reception staff at the front desk',
+        text: 'Overview counts, Approvals for new doctors and labs, Users, Clinics and Labs, and Activity.' }
     : null;
   return (
     <div className="min-h-dvh">
@@ -108,13 +124,11 @@ export default function App() {
         {profile && liveRole === 'doctor' && <LiveDoctor profile={profile} say={say} />}
         {profile && liveRole === 'lab' && <LiveLab profile={profile} say={say} />}
         {profile && liveRole === 'patient' && <LivePatient profile={profile} say={say} />}
-        {profile && liveRole === 'admin' && <div className="card space-y-2">
-          <h2 className="text-2xl font-bold">Admin</h2>
-          <p className="text-sm text-sky2-200">Signed in as admin. Admin management screens live in the prototype;
-            in this app, access stays enforced by Row Level Security for every role.</p></div>}
+        {profile && liveRole === 'admin' && <LiveAdmin profile={profile} say={say} />}
         {!profile && role === 'doctor' && <Doctor s={s} setS={setS} say={say} />}
         {!profile && role === 'lab' && <Lab s={s} setS={setS} say={say} />}
         {!profile && role === 'patient' && <Patient s={s} setS={setS} say={say} />}
+        {!profile && role === 'admin' && <DemoAdmin s={s} say={say} />}
         <footer className="text-xs leading-relaxed pt-2" style={{ color: 'var(--muted)' }}>
           <p>Concept prototype with sample data. No diagnosis or drug recommendations: the AI drafts,
             the doctor edits and signs. Audio is deleted in the proposed design after transcription.
@@ -135,14 +149,49 @@ export default function App() {
 }
 
 function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: string) => void; toast: string }) {
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [name, setName] = useState('');
+  const [signupRole, setSignupRole] = useState<SignupRole>('patient');
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
   const realLogin = async (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!email.trim() || !password) { say('Enter your email and password.'); return; }
     setBusy(true);
     try { const { error } = await signIn(email.trim(), password); if (error) throw error; say('Signed in, loading your record…'); }
     catch (e) { say(readable(e instanceof Error ? e.message : 'Login failed')); }
+    finally { setBusy(false); }
+  };
+  const realSignup = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setNotice('');
+    if (name.trim().length < 2) { say('Enter your full name so your record is labelled correctly.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { say('Enter a valid email address, for example sara@example.com.'); return; }
+    if (password.length < 8) { say('Choose a password of at least 8 characters.'); return; }
+    if (!supabaseConfigured) {
+      // Demo sign up: simulated account, straight into the demo workspace.
+      say(`Demo account created for ${name.trim()} as ${signupRole}. Sample data only.`);
+      onPick(signupRole);
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await signUpAccount({
+        name: name.trim(), email: email.trim(), password, role: signupRole,
+      });
+      if (result.kind === 'confirm-email') {
+        setMode('signin'); setPassword('');
+        setNotice(`Account created for ${email.trim()}. Confirm your email: open the link we sent, then sign in here. ` +
+          (signupRole === 'patient'
+            ? 'Your record is created on your first sign in.'
+            : `After that, an admin approves your ${signupRole} account before you can use it.`));
+      } else if (result.profile.status === 'pending') {
+        say('Account created. An admin must approve it before you can use MedLink.');
+      } else {
+        say('Account created, loading your record…');
+      }
+    } catch (e) { say(readable(e instanceof Error ? e.message : 'Sign up failed')); }
     finally { setBusy(false); }
   };
   return (<div className="min-h-dvh grid lg:grid-cols-2">
@@ -159,10 +208,16 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
     <div className="grid place-items-center px-5 py-10">
       <div className="w-full max-w-md space-y-5">
         <div>
-          <h1 className="text-3xl font-bold" style={{ letterSpacing: '-.015em' }}>Sign in</h1>
+          <h1 className="text-3xl font-bold" style={{ letterSpacing: '-.015em' }}>
+            {mode === 'signin' ? 'Sign in' : 'Create your account'}</h1>
           <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-            Doctor, lab and patient each sign in to their own account. Sample data only.</p>
+            {mode === 'signin'
+              ? 'Doctor, lab, patient and admin each sign in to their own account. Sample data only.'
+              : 'Patients can start at once. Doctor and lab accounts are approved by an admin first. Sample data only.'}</p>
         </div>
+        {notice && <p className="text-sm rounded-xl border px-4 py-3" role="status"
+          style={{ borderColor: 'var(--line)', background: 'var(--mist-2)' }}>{notice}</p>}
+        {mode === 'signin' ? <>
         <form className="space-y-4" onSubmit={realLogin}>
           <label className="block text-sm font-medium">Email
             <input className="input mt-1" type="email" autoComplete="username" placeholder="doctor@example.com"
@@ -173,6 +228,47 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
           <button className="btn w-full" type="submit" disabled={!supabaseConfigured || busy}>
             {!supabaseConfigured ? 'Live login not configured, use a demo account' : busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
+        <button type="button" className="btn-ghost w-full"
+          onClick={() => { setMode('signup'); setNotice(''); }}>
+          New to MedLink? Sign up</button>
+        </> : <>
+        <form className="space-y-4" onSubmit={realSignup}>
+          <label className="block text-sm font-medium">
+            {signupRole === 'lab' ? 'Lab name' : 'Full name'}
+            <input className="input mt-1" type="text" autoComplete="name"
+              placeholder={signupRole === 'lab' ? 'Sample Lab' : 'Sara Sample'}
+              value={name} onChange={e => setName(e.target.value)} /></label>
+          <fieldset>
+            <legend className="text-sm font-medium">I am signing up as</legend>
+            <div className="grid grid-cols-3 gap-2 mt-1">
+              {(['patient', 'doctor', 'lab'] as SignupRole[]).map(r =>
+                <label key={r} className="btn-ghost capitalize role-choice"
+                  style={signupRole === r
+                    ? { background: 'var(--navy)', color: 'var(--paper)', borderColor: 'var(--navy)' }
+                    : undefined}>
+                  <input type="radio" name="signup-role" value={r} className="sr-only"
+                    checked={signupRole === r} onChange={() => setSignupRole(r)} />
+                  {r}</label>)}
+            </div>
+            <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>
+              {signupRole === 'patient'
+                ? 'Your own record, created when you first sign in. You control consent and sharing.'
+                : `An admin approves ${signupRole} accounts before they can see any record.`}</p>
+          </fieldset>
+          <label className="block text-sm font-medium">Email
+            <input className="input mt-1" type="email" autoComplete="email" placeholder="sara@example.com"
+              value={email} onChange={e => setEmail(e.target.value)} /></label>
+          <label className="block text-sm font-medium">Password
+            <input className="input mt-1" type="password" autoComplete="new-password"
+              placeholder="At least 8 characters"
+              value={password} onChange={e => setPassword(e.target.value)} /></label>
+          <button className="btn w-full" type="submit" disabled={busy}>
+            {busy ? 'Creating account…' : supabaseConfigured ? 'Sign up' : 'Sign up (demo)'}</button>
+        </form>
+        <button type="button" className="btn-ghost w-full"
+          onClick={() => { setMode('signin'); setNotice(''); }}>
+          Already have an account? Sign in</button>
+        </>}
         <div className="pt-4 space-y-2" style={{ borderTop: '1px solid var(--line)' }}>
           <p className="text-sm" style={{ color: 'var(--muted)' }}>Demo mode (sample data, works offline):</p>
           {DEMO_ACCOUNTS.map(a => <button key={a.role} className="btn-ghost w-full justify-between text-left" onClick={() => onPick(a.role)}>
@@ -1201,4 +1297,387 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
             : <p className="text-sm text-sky2-200">No accesses logged yet.</p>}</div>
       </div></div>}
     </SectionLayout></>);
+}
+
+// ---------------- Sign up approval + Admin ----------------
+
+function PendingApproval({ profile, toast, say, onRefresh, onSignOut }: {
+  profile: Profile; toast: string; say: (m: string) => void;
+  onRefresh: () => Promise<void>; onSignOut: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const rejected = profile.status === 'rejected';
+  return <div className="min-h-dvh grid place-items-center p-5">
+    <div className="card max-w-md w-full space-y-4">
+      <Logo size={44} />
+      <h1 className="text-2xl font-bold">
+        {rejected ? 'Account not approved' : 'Waiting for admin approval'}</h1>
+      <p className="text-sm" style={{ color: 'var(--muted)' }}>
+        {rejected
+          ? `${profile.display_name}, this ${profile.role} account was not approved, so it cannot see any MedLink record. If this is a mistake, contact the MedLink admin and sign up again with the correct details.`
+          : `${profile.display_name}, your ${profile.role} account is created and waiting for an admin to approve it. Until then it cannot see any patient record. This protects patients: only approved doctors and labs join the loop.`}
+      </p>
+      <p className="text-sm">
+        Status: <span className={`status-chip is-${profile.status}`}>{profile.status}</span>
+        <span className="block text-xs mt-2" style={{ color: 'var(--muted)' }}>
+          Sample data only. No diagnosis or drug recommendations.</span>
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {!rejected && <button type="button" className="btn" disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await onRefresh();
+            setBusy(false);
+            say('Status checked. If an admin just approved you, your workspace opens now.');
+          }}>{busy ? 'Checking…' : 'Check approval status'}</button>}
+        <button type="button" className="btn-ghost" onClick={onSignOut}>Sign out</button>
+      </div>
+      {toast && <p className="text-sm font-medium" role="status">{toast}</p>}
+    </div>
+  </div>;
+}
+
+function StatusChip({ status }: { status: string }) {
+  return <span className={`status-chip is-${status}`}>{status}</span>;
+}
+
+function LiveAdmin({ profile, say }: { profile: Profile; say: (m: string) => void }) {
+  const [section, setSection] = useState('overview');
+  const overview = useLoad(adminOverview, say);
+  const profiles = useLoad(adminProfiles, say);
+  const clinics = useLoad(adminClinics, say);
+  const labs = useLoad(adminLabs, say);
+  const activity = useLoad(adminActivity, say);
+  const [clinicFor, setClinicFor] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState('');
+  const [newClinic, setNewClinic] = useState('');
+  const [newLab, setNewLab] = useState('');
+  const pending = (profiles.data ?? []).filter(p => p.status === 'pending');
+  const refreshAll = () => {
+    overview.reload(); profiles.reload(); clinics.reload(); labs.reload(); activity.reload();
+  };
+  const act = async (p: Profile, kind: 'approve' | 'reject') => {
+    setBusyId(p.id);
+    try {
+      if (kind === 'approve') {
+        await approveProfile({ adminId: profile.id, profile: p, clinicId: clinicFor[p.id] || null });
+        say(`Approved ${p.display_name} as ${p.role}. They can sign in and use MedLink now.`);
+      } else {
+        await rejectProfile({ adminId: profile.id, profile: p });
+        say(`Rejected ${p.display_name}. The account cannot see any record.`);
+      }
+      refreshAll();
+    } catch (e) { say(readable(e instanceof Error ? e.message : 'Admin action failed')); }
+    finally { setBusyId(''); }
+  };
+  const addPlace = async (kind: 'clinic' | 'lab') => {
+    const name = (kind === 'clinic' ? newClinic : newLab).trim();
+    if (name.length < 2) { say(`Enter the ${kind} name first.`); return; }
+    setBusyId(kind);
+    try {
+      if (kind === 'clinic') { await addClinic(profile.id, name); setNewClinic(''); }
+      else { await addLab(profile.id, name); setNewLab(''); }
+      say(`Added ${kind}: ${name}.`);
+      refreshAll();
+    } catch (e) { say(readable(e instanceof Error ? e.message : `Add ${kind} failed`)); }
+    finally { setBusyId(''); }
+  };
+  const o = overview.data;
+  const loadState = (err: string, retry: () => void, label: string) =>
+    err ? <LoadError message={err} onRetry={retry} />
+      : <p className="text-sm text-sky2-200">Loading {label}…</p>;
+  return (<>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-2xl font-bold">Admin</h2>
+      <button type="button" className="btn-ghost text-sm"
+        onClick={() => { refreshAll(); say('Admin sections refreshed.'); }}>Refresh</button>
+    </div>
+    <SectionLayout label="Admin sections" active={section} onSelect={setSection}
+      context={<>Admin workspace, <b>{pending.length} waiting for approval</b>, sample data</>}
+      sections={[
+        { id: 'overview', label: 'Overview' },
+        { id: 'approvals', label: 'Approvals', badge: pending.length },
+        { id: 'users', label: 'Users', badge: profiles.data?.length ?? 0 },
+        { id: 'places', label: 'Clinics & Labs' },
+        { id: 'activity', label: 'Activity' },
+      ]}>
+    {section === 'overview' && <div className="space-y-5">
+      {!o && loadState(overview.error, overview.reload, 'overview counts')}
+      {o && <>
+        <StatStrip stats={[
+          { label: 'Patients', value: o.patients, note: 'sample data' },
+          { label: 'Doctors', value: o.doctors },
+          { label: 'Labs', value: o.labs },
+          { label: 'Clinics', value: o.clinics },
+        ]} />
+        <StatStrip stats={[
+          { label: 'Signed visits', value: o.visitsSigned, note: 'nothing sent unsigned' },
+          { label: 'Draft visits', value: o.visitsDraft },
+          { label: 'Active shares', value: o.sharesActive },
+          { label: 'Waiting approval', value: o.pendingApprovals },
+        ]} />
+        <div className="grid gap-5 lg:grid-cols-2">
+          <ChartCard title="Lab requests by status" context="all labs, sample data">
+            <BarChart emptyText="No lab requests yet. Signed requests will be counted here."
+              items={[
+                { label: 'Pending', value: o.requestsPending, tone: 'sky' },
+                { label: 'Delivered', value: o.requestsDelivered, tone: 'green' },
+              ]} />
+          </ChartCard>
+          <ChartCard title="Accounts by role" context="profiles, sample data">
+            <BarChart emptyText="No accounts yet."
+              items={(['patient', 'doctor', 'lab', 'admin'] as const).map(r => ({
+                label: `${r[0].toUpperCase()}${r.slice(1)}`,
+                value: (profiles.data ?? []).filter(p => p.role === r).length,
+                tone: r === 'admin' ? 'green' as const : 'navy' as const,
+              }))} />
+          </ChartCard>
+        </div>
+      </>}
+    </div>}
+    {section === 'approvals' && <div className="card space-y-3">
+      <h3 className="font-semibold">Waiting for approval ({pending.length})</h3>
+      <p className="text-sm text-sky2-200">Doctor and lab sign ups land here.
+        Approving creates their doctor or lab record and opens their workspace.</p>
+      {profiles.data === null && loadState(profiles.error, profiles.reload, 'approvals')}
+      {profiles.data !== null && pending.length === 0 &&
+        <p className="text-sm text-sky2-200">Nobody is waiting. New doctor and lab sign ups appear here.</p>}
+      {pending.map(p => <div key={p.id}
+        className="rounded-xl px-4 py-3 border border-sky2-400/25 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <b>{p.display_name}</b>
+          <span className="flex items-center gap-2">
+            <span className="status-chip">{p.role}</span><StatusChip status={p.status} /></span>
+        </div>
+        <p className="text-xs text-baby">Signed up {p.created_at ? when(p.created_at) : 'recently'}, sample data</p>
+        {p.role === 'doctor' && <label className="block text-sm max-w-sm">Clinic (optional)
+          <select className="input mt-1" value={clinicFor[p.id] ?? ''}
+            onChange={e => setClinicFor({ ...clinicFor, [p.id]: e.target.value })}>
+            <option value="">No clinic yet</option>
+            {(clinics.data ?? []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select></label>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn text-sm" disabled={busyId === p.id}
+            onClick={() => act(p, 'approve')}>
+            {busyId === p.id ? 'Working…' : `Approve ${p.role}`}</button>
+          <button type="button" className="btn-ghost text-sm" disabled={busyId === p.id}
+            onClick={() => act(p, 'reject')}>Reject</button>
+        </div>
+      </div>)}
+    </div>}
+    {section === 'users' && <div className="card space-y-3">
+      <h3 className="font-semibold">Users ({profiles.data?.length ?? 0})</h3>
+      {profiles.data === null && loadState(profiles.error, profiles.reload, 'users')}
+      {profiles.data !== null && profiles.data.length === 0 &&
+        <p className="text-sm text-sky2-200">No user profiles yet.</p>}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {(profiles.data ?? []).map(p => <div key={p.id}
+          className="rounded-xl px-4 py-3 border border-sky2-400/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b>{p.display_name}</b><StatusChip status={p.status} />
+          </div>
+          <span className="block text-xs text-baby mt-1 capitalize">
+            {p.role}{p.created_at ? `, joined ${when(p.created_at)}` : ''}, sample data</span>
+        </div>)}
+      </div>
+    </div>}
+    {section === 'places' && <div className="grid gap-5 lg:grid-cols-2 items-start">
+      <div className="card space-y-3">
+        <h3 className="font-semibold">Clinics ({clinics.data?.length ?? 0})</h3>
+        {clinics.data === null && loadState(clinics.error, clinics.reload, 'clinics')}
+        {clinics.data !== null && clinics.data.length === 0 &&
+          <p className="text-sm text-sky2-200">No clinics yet. Add the first one below.</p>}
+        {(clinics.data ?? []).map(c => <p key={c.id} className="text-sm">
+          <b>{c.name}</b> <span className="text-xs text-baby">since {when(c.created_at)}</span></p>)}
+        <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void addPlace('clinic'); }}>
+          <label className="sr-only" htmlFor="new-clinic">New clinic name</label>
+          <input id="new-clinic" className="input flex-1 min-w-44" placeholder="Clinic name"
+            value={newClinic} onChange={e => setNewClinic(e.target.value)} />
+          <button type="submit" className="btn" disabled={busyId === 'clinic'}>
+            {busyId === 'clinic' ? 'Adding…' : 'Add clinic'}</button>
+        </form>
+      </div>
+      <div className="card space-y-3">
+        <h3 className="font-semibold">Labs ({labs.data?.length ?? 0})</h3>
+        {labs.data === null && loadState(labs.error, labs.reload, 'labs')}
+        {labs.data !== null && labs.data.length === 0 &&
+          <p className="text-sm text-sky2-200">No labs yet. Add the first one below.</p>}
+        {(labs.data ?? []).map(l => <p key={l.id} className="text-sm">
+          <b>{l.name}</b> <span className="text-xs text-baby">since {when(l.created_at)}</span></p>)}
+        <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void addPlace('lab'); }}>
+          <label className="sr-only" htmlFor="new-lab">New lab name</label>
+          <input id="new-lab" className="input flex-1 min-w-44" placeholder="Lab name"
+            value={newLab} onChange={e => setNewLab(e.target.value)} />
+          <button type="submit" className="btn" disabled={busyId === 'lab'}>
+            {busyId === 'lab' ? 'Adding…' : 'Add lab'}</button>
+        </form>
+      </div>
+    </div>}
+    {section === 'activity' && <div className="grid gap-5 lg:grid-cols-2 items-start">
+      <div className="card space-y-2">
+        <h3 className="font-semibold">Admin audit log</h3>
+        {activity.data === null && loadState(activity.error, activity.reload, 'activity')}
+        {activity.data !== null && activity.data.audit.length === 0 &&
+          <p className="text-sm text-sky2-200">No admin actions logged yet. Approvals and new clinics or labs are recorded here.</p>}
+        {activity.data?.audit.map(a => <p key={a.id} className="text-sm">
+          {a.action.replaceAll('_', ' ')}{a.entity ? `, ${a.entity}` : ''}
+          <span className="block text-xs text-baby">{when(a.created_at)}</span></p>)}
+      </div>
+      <div className="card space-y-2">
+        <h3 className="font-semibold">Record access log</h3>
+        {activity.data === null && loadState(activity.error, activity.reload, 'access log')}
+        {activity.data !== null && activity.data.access.length === 0 &&
+          <p className="text-sm text-sky2-200">No record accesses logged yet. Views through patient shares are recorded here.</p>}
+        {activity.data?.access.map(a => <p key={a.id} className="text-sm">
+          {a.actor}, {a.action}
+          <span className="block text-xs text-baby">{when(a.created_at)}</span></p>)}
+      </div>
+    </div>}
+    </SectionLayout>
+  </>);
+}
+
+type DemoUser = { id: string; name: string; role: string; status: string };
+function DemoAdmin({ s, say }: { s: State; say: (m: string) => void }) {
+  const [section, setSection] = useState('overview');
+  const [users, setUsers] = useState<DemoUser[]>([
+    { id: 'u1', name: 'Sara Sample', role: 'patient', status: 'active' },
+    { id: 'u2', name: 'Omar Sample', role: 'patient', status: 'active' },
+    { id: 'u3', name: 'Hana Sample', role: 'patient', status: 'active' },
+    { id: 'u4', name: 'Dr Sample', role: 'doctor', status: 'active' },
+    { id: 'u5', name: 'Sample Lab', role: 'lab', status: 'active' },
+    { id: 'u6', name: 'Dr New Sample', role: 'doctor', status: 'pending' },
+    { id: 'u7', name: 'New Lab Sample', role: 'lab', status: 'pending' },
+  ]);
+  const [clinics, setClinics] = useState(['Sample Clinic']);
+  const [labs, setLabs] = useState(['Sample Lab']);
+  const [newClinic, setNewClinic] = useState('');
+  const [newLab, setNewLab] = useState('');
+  const [log, setLog] = useState<string[]>([]);
+  const pending = users.filter(u => u.status === 'pending');
+  const decide = (u: DemoUser, status: 'active' | 'rejected') => {
+    setUsers(users.map(x => x.id === u.id ? { ...x, status } : x));
+    setLog([`${status === 'active' ? 'Approved' : 'Rejected'} ${u.name} (${u.role}), ${new Date().toLocaleTimeString()}`, ...log]);
+    say(status === 'active'
+      ? `Approved ${u.name} as ${u.role} (demo).`
+      : `Rejected ${u.name} (demo).`);
+  };
+  const addDemoPlace = (kind: 'clinic' | 'lab') => {
+    const name = (kind === 'clinic' ? newClinic : newLab).trim();
+    if (name.length < 2) { say(`Enter the ${kind} name first.`); return; }
+    if (kind === 'clinic') { setClinics([...clinics, name]); setNewClinic(''); }
+    else { setLabs([...labs, name]); setNewLab(''); }
+    setLog([`Added ${kind}: ${name}, ${new Date().toLocaleTimeString()}`, ...log]);
+    say(`Added ${kind}: ${name} (demo).`);
+  };
+  return (<>
+    <h2 className="text-2xl font-bold">Admin</h2>
+    <SectionLayout label="Admin sections" active={section} onSelect={setSection}
+      context={<>Admin workspace, <b>{pending.length} waiting for approval</b>, demo sample data</>}
+      sections={[
+        { id: 'overview', label: 'Overview' },
+        { id: 'approvals', label: 'Approvals', badge: pending.length },
+        { id: 'users', label: 'Users', badge: users.length },
+        { id: 'places', label: 'Clinics & Labs' },
+        { id: 'activity', label: 'Activity', badge: log.length },
+      ]}>
+    {section === 'overview' && <div className="space-y-5">
+      <StatStrip stats={[
+        { label: 'Patients', value: users.filter(u => u.role === 'patient').length, note: 'sample data' },
+        { label: 'Doctors', value: users.filter(u => u.role === 'doctor' && u.status === 'active').length },
+        { label: 'Labs', value: labs.length },
+        { label: 'Clinics', value: clinics.length },
+      ]} />
+      <StatStrip stats={[
+        { label: 'Signed visits', value: s.visit.status === 'signed' ? 1 : 0, note: 'demo session' },
+        { label: 'Active shares', value: s.share ? 1 : 0 },
+        { label: 'Waiting approval', value: pending.length },
+        { label: 'Access log entries', value: s.accessLog.length },
+      ]} />
+      <div className="grid gap-5 lg:grid-cols-2">
+        <ChartCard title="Lab requests by status" context="demo session, sample data">
+          <BarChart emptyText="No lab requests yet in this demo session. Sign a visit as the doctor first."
+            items={[
+              { label: 'Pending', value: s.request && !s.result ? 1 : 0, tone: 'sky' },
+              { label: 'Delivered', value: s.result ? 1 : 0, tone: 'green' },
+            ]} />
+        </ChartCard>
+        <ChartCard title="Accounts by role" context="demo sample data">
+          <BarChart emptyText="No accounts yet."
+            items={['patient', 'doctor', 'lab'].map(r => ({
+              label: `${r[0].toUpperCase()}${r.slice(1)}`,
+              value: users.filter(u => u.role === r).length, tone: 'navy' as const,
+            }))} />
+        </ChartCard>
+      </div>
+    </div>}
+    {section === 'approvals' && <div className="card space-y-3">
+      <h3 className="font-semibold">Waiting for approval ({pending.length})</h3>
+      {pending.length === 0 &&
+        <p className="text-sm text-sky2-200">Nobody is waiting. New doctor and lab sign ups appear here.</p>}
+      {pending.map(u => <div key={u.id}
+        className="rounded-xl px-4 py-3 border border-sky2-400/25 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <b>{u.name}</b>
+          <span className="flex items-center gap-2">
+            <span className="status-chip">{u.role}</span><StatusChip status={u.status} /></span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn text-sm" onClick={() => decide(u, 'active')}>
+            Approve {u.role}</button>
+          <button type="button" className="btn-ghost text-sm" onClick={() => decide(u, 'rejected')}>
+            Reject</button>
+        </div>
+      </div>)}
+    </div>}
+    {section === 'users' && <div className="card space-y-3">
+      <h3 className="font-semibold">Users ({users.length})</h3>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {users.map(u => <div key={u.id}
+          className="rounded-xl px-4 py-3 border border-sky2-400/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b>{u.name}</b><StatusChip status={u.status} />
+          </div>
+          <span className="block text-xs text-baby mt-1 capitalize">{u.role}, sample data</span>
+        </div>)}
+      </div>
+    </div>}
+    {section === 'places' && <div className="grid gap-5 lg:grid-cols-2 items-start">
+      <div className="card space-y-3">
+        <h3 className="font-semibold">Clinics ({clinics.length})</h3>
+        {clinics.map(c => <p key={c} className="text-sm"><b>{c}</b></p>)}
+        <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); addDemoPlace('clinic'); }}>
+          <label className="sr-only" htmlFor="demo-new-clinic">New clinic name</label>
+          <input id="demo-new-clinic" className="input flex-1 min-w-44" placeholder="Clinic name"
+            value={newClinic} onChange={e => setNewClinic(e.target.value)} />
+          <button type="submit" className="btn">Add clinic</button>
+        </form>
+      </div>
+      <div className="card space-y-3">
+        <h3 className="font-semibold">Labs ({labs.length})</h3>
+        {labs.map(l => <p key={l} className="text-sm"><b>{l}</b></p>)}
+        <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); addDemoPlace('lab'); }}>
+          <label className="sr-only" htmlFor="demo-new-lab">New lab name</label>
+          <input id="demo-new-lab" className="input flex-1 min-w-44" placeholder="Lab name"
+            value={newLab} onChange={e => setNewLab(e.target.value)} />
+          <button type="submit" className="btn">Add lab</button>
+        </form>
+      </div>
+    </div>}
+    {section === 'activity' && <div className="grid gap-5 lg:grid-cols-2 items-start">
+      <div className="card space-y-2">
+        <h3 className="font-semibold">Admin audit log</h3>
+        {log.length === 0 &&
+          <p className="text-sm text-sky2-200">No admin actions yet in this demo. Approvals and new clinics or labs are recorded here.</p>}
+        {log.map((a, i) => <p key={i} className="text-sm">{a}</p>)}
+      </div>
+      <div className="card space-y-2">
+        <h3 className="font-semibold">Record access log</h3>
+        {s.accessLog.length === 0 &&
+          <p className="text-sm text-sky2-200">No record accesses logged yet in this demo session.</p>}
+        {s.accessLog.map((a, i) => <p key={i} className="text-sm">{a}</p>)}
+      </div>
+    </div>}
+    </SectionLayout>
+  </>);
 }

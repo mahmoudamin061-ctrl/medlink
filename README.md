@@ -15,7 +15,7 @@ Demo mode works fully offline with a ready transcript: consent → record → tr
 editable draft → sign & send → lab result → patient timeline → QR share with expiry + access log.
 
 ## Architecture
-- `src/` app screens (login, doctor, lab, patient, admin placeholder — real sessions
+- `src/` app screens (login + sign up, doctor, lab, patient, admin; real sessions
   route by profile role, no role switcher; demo buttons keep working offline)
 - `src/lib/live.ts` Stage 2 live data layer: profile fetch, doctor patients/timeline,
   sign-and-send (draft → signed → prescription → lab request, in that order),
@@ -24,7 +24,7 @@ editable draft → sign & send → lab result → patient timeline → QR share 
 - `src/lib/supabase.ts` client from `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`,
   auth + Realtime subscription helpers; used automatically when env vars exist
 - `src/lib/rules.js` pure access/flow rules, mirrored by RLS and covered by `npm test`
-- `supabase/migrations/` 0001 schema · 0002 RLS · 0003 storage buckets/policies · 0004 sample seed · 0005 Stage 2 fixes (proposed, run manually)
+- `supabase/migrations/` 0001 schema · 0002 RLS · 0003 storage buckets/policies · 0004 sample seed · 0005 Stage 2 fixes · 0006 grants · 0007 doctor lab-request select · 0008 realtime record tables · 0009 admin + sign up (run manually, idempotent)
 - `api/transcribe.ts`, `api/draft.ts` Vercel serverless stubs. **Keys only in server env**
   (`AI_PROVIDER_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`), never `VITE_`-prefixed.
   Without a key they return the demo transcript/draft. Audio is deleted in the proposed
@@ -56,11 +56,27 @@ and a trigger blocks creating a lab request from an unsigned visit.
 - Test with all three accounts: lab must not see another lab's requests, patient only
   own record, doctor blocked without consent, unsigned visit cannot reach the lab.
 
+## Sign up + admin (migration 0009)
+Run `supabase/migrations/0009_admin_signup.sql` in the SQL editor (idempotent).
+Sign up is on the login screen: name, email, password, role Patient/Doctor/Lab.
+Patients are active at once and get their own `patients` row (created on first
+sign in if email confirmation is on). Doctor/lab profiles start `pending` and
+see a waiting screen until an admin approves them in Admin, Approvals, which
+creates the linked `doctors` row (optional clinic) or `labs` row.
+Admin workspace: Overview counts/charts, Approvals, Users, Clinics & Labs
+(add forms), Activity (audit + access logs). Access is via `is_admin()` RLS
+policies; admin is never self-service.
+
+Seed the first admin manually (sample data only):
+1. Supabase dashboard, Authentication, Add user: email + password, confirm email.
+2. SQL editor, with that user's UUID:
+   `insert into public.profiles (id, role, display_name) values ('<auth-user-uuid>', 'admin', 'MedLink Admin');`
+   (`status` defaults to `active`.) Then sign in with that email in the app.
+
 ## Remaining honestly
 - Stage 2 remaining: run migration 0005, verify auth/RLS/Realtime end to end with the
   three demo accounts on the deployed site; share-link public page (`/share/:token`)
   with server-side check + access-log insert.
 - Stage 3: real AI provider key (Arabic/Egyptian dialect/English transcription + drafting),
   audio upload → transcribe → delete pipeline, accuracy tests on simulated visits.
-- Not done: admin management screens (placeholder here; full version in the prototype),
-  real patient data (must not be used until legal/consent review, Law 151/2020).
+- Not done: real patient data (must not be used until legal/consent review, Law 151/2020).

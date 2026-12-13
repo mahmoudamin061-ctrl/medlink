@@ -43,6 +43,22 @@ type State = {
 const initial: State = { consent: false, transcript: '', note: '', meds: [], labTest: 'HbA1c',
   visit: { status: 'draft', consent: false }, request: null, result: null, share: null, accessLog: [] };
 
+/** Offline banner: appears when the connection drops, clears on reconnect. */
+function OfflineBanner() {
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+  if (online) return null;
+  return <div className="offline-banner" role="alert">
+    You are offline. MedLink needs a connection for live records, so changes will not save until you reconnect.
+  </div>;
+}
+
 export default function App() {
   const [role, setRole] = useState<Role | null>(null);          // demo mode only
   const [profile, setProfile] = useState<Profile | null>(null); // live session
@@ -150,6 +166,7 @@ export default function App() {
     : null;
   return (
     <div className="min-h-dvh">
+      <OfflineBanner />
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <header className="app-header on-navy flex flex-wrap items-center justify-between gap-2 px-5 py-3 sticky top-0 z-10">
         <Logo /><div className="flex flex-wrap items-center gap-3 text-sm">
@@ -204,6 +221,8 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [formError, setFormError] = useState('');
+  const [journeyOpen, setJourneyOpen] = useState(false);
   const [journeyQr, setJourneyQr] = useState('');
   useEffect(() => {
     QRCode.toDataURL(`${location.origin}/share/sample`, { width: 240 })
@@ -211,18 +230,19 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
   }, []);
   const realLogin = async (ev: React.FormEvent) => {
     ev.preventDefault();
-    if (!email.trim() || !password) { say('Enter your email and password.'); return; }
+    setFormError('');
+    if (!email.trim() || !password) { setFormError('Enter your email and password.'); return; }
     setBusy(true);
     try { const { error } = await signIn(email.trim(), password); if (error) throw error; say('Signed in, loading your record…'); }
-    catch (e) { say(readable(e instanceof Error ? e.message : 'Login failed')); }
+    catch (e) { setFormError(readable(e instanceof Error ? e.message : 'Login failed')); }
     finally { setBusy(false); }
   };
   const realSignup = async (ev: React.FormEvent) => {
     ev.preventDefault();
-    setNotice('');
-    if (name.trim().length < 2) { say('Enter your full name so your record is labelled correctly.'); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { say('Enter a valid email address, for example sara@example.com.'); return; }
-    if (password.length < 8) { say('Choose a password of at least 8 characters.'); return; }
+    setNotice(''); setFormError('');
+    if (name.trim().length < 2) { setFormError('Enter your full name so your record is labelled correctly.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setFormError('Enter a valid email address, for example sara@example.com.'); return; }
+    if (password.length < 8) { setFormError('Choose a password of at least 8 characters.'); return; }
     if (!supabaseConfigured) {
       // Demo sign up: simulated account, straight into the demo workspace.
       say(`Demo account created for ${name.trim()} as ${signupRole}. Sample data only.`);
@@ -245,9 +265,11 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
       } else {
         say('Account created, loading your record…');
       }
-    } catch (e) { say(readable(e instanceof Error ? e.message : 'Sign up failed')); }
+    } catch (e) { setFormError(readable(e instanceof Error ? e.message : 'Sign up failed')); }
     finally { setBusy(false); }
   };
+  const errProps = formError
+    ? { 'aria-describedby': 'login-form-error', 'aria-invalid': true as const } : {};
   const journey = [
     { n: 1, diagram: <SignDiagram />,
       title: 'Doctor signs the visit',
@@ -263,7 +285,8 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
       line: 'Share by QR with an expiry you choose. Every view is logged.' },
   ];
   return (<div className="login-shell grid lg:grid-cols-2">
-    <section className="journey-panel on-navy" aria-label="How MedLink works">
+    <OfflineBanner />
+    <section className="journey-panel on-navy order-2 lg:order-1" aria-label="How MedLink works">
       <div className="journey-head">
         <Logo size={34} />
         <div>
@@ -272,6 +295,11 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
             Doctor and lab accounts are approved by an admin first.</p>
         </div>
       </div>
+      <button type="button" className="journey-toggle btn-ghost lg:hidden"
+        aria-expanded={journeyOpen} aria-controls="journey-more"
+        onClick={() => setJourneyOpen(o => !o)}>
+        {journeyOpen ? 'Hide how it works' : 'How it works'}</button>
+      <div id="journey-more" className={journeyOpen ? 'journey-more open' : 'journey-more'}>
       <ol className="journey-steps">
         {journey.map(step => <li key={step.n} className="journey-step">
           <span className="journey-num" aria-hidden="true">{step.n}</span>
@@ -291,8 +319,9 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
         Nothing is sent unsigned. The patient owns the record and controls sharing.
       </p>
       <p className="journey-credits">Sample data only.</p>
+      </div>
     </section>
-    <div className="login-form-wrap grid place-items-center px-5 py-6">
+    <div className="login-form-wrap order-1 lg:order-2 grid place-items-center px-5 py-6">
       <div className="login-card w-full max-w-md space-y-4">
         <div>
           <h1 className="login-title text-2xl font-bold" style={{ letterSpacing: '-.015em' }}>
@@ -304,25 +333,26 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
         </div>
         {notice && <p className="text-sm rounded-xl border px-4 py-3" role="status"
           style={{ borderColor: 'var(--line)', background: 'var(--mist-2)' }}>{notice}</p>}
+        {formError && <p id="login-form-error" className="form-error" role="alert">{formError}</p>}
         {mode === 'signin' ? <>
         <form className="space-y-3" onSubmit={realLogin}>
           <label className="block text-sm font-medium">Email
-            <input className="input mt-1" type="email" autoComplete="username" placeholder="doctor@example.com"
+            <input className="input mt-1" {...errProps} type="email" autoComplete="username" placeholder="doctor@example.com"
               value={email} onChange={e => setEmail(e.target.value)} /></label>
           <label className="block text-sm font-medium">Password
-            <input className="input mt-1" type="password" autoComplete="current-password" placeholder="Password"
+            <input className="input mt-1" {...errProps} type="password" autoComplete="current-password" placeholder="Password"
               value={password} onChange={e => setPassword(e.target.value)} /></label>
           <button className="btn w-full" type="submit" disabled={!supabaseConfigured || busy}>
             {!supabaseConfigured ? 'Live login is not configured' : busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
         <button type="button" className="btn-ghost w-full"
-          onClick={() => { setMode('signup'); setNotice(''); }}>
+          onClick={() => { setMode('signup'); setNotice(''); setFormError(''); }}>
           New to MedLink? Sign up</button>
         </> : <>
         <form className="space-y-3" onSubmit={realSignup}>
           <label className="block text-sm font-medium">
             {signupRole === 'lab' ? 'Lab name' : 'Full name'}
-            <input className="input mt-1" type="text" autoComplete="name"
+            <input className="input mt-1" {...errProps} type="text" autoComplete="name"
               placeholder={signupRole === 'lab' ? 'Sample Lab' : 'Sara Sample'}
               value={name} onChange={e => setName(e.target.value)} /></label>
           <fieldset>
@@ -343,17 +373,17 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
                 : `An admin approves ${signupRole} accounts before they can see any record.`}</p>
           </fieldset>
           <label className="block text-sm font-medium">Email
-            <input className="input mt-1" type="email" autoComplete="email" placeholder="sara@example.com"
+            <input className="input mt-1" {...errProps} type="email" autoComplete="email" placeholder="sara@example.com"
               value={email} onChange={e => setEmail(e.target.value)} /></label>
           <label className="block text-sm font-medium">Password
-            <input className="input mt-1" type="password" autoComplete="new-password"
+            <input className="input mt-1" {...errProps} type="password" autoComplete="new-password"
               placeholder="At least 8 characters"
               value={password} onChange={e => setPassword(e.target.value)} /></label>
           <button className="btn w-full" type="submit" disabled={busy}>
             {busy ? 'Creating account…' : 'Sign up'}</button>
         </form>
         <button type="button" className="btn-ghost w-full"
-          onClick={() => { setMode('signin'); setNotice(''); }}>
+          onClick={() => { setMode('signin'); setNotice(''); setFormError(''); }}>
           Already have an account? Sign in</button>
         </>}
         <ul className="grid grid-cols-3 gap-2 pt-3 text-center text-xs font-semibold"
@@ -394,7 +424,7 @@ function SectionLayout({ label, sections, active, onSelect, context, children }:
         </button>;
       })}
     </nav>
-    <div className="flex-1 min-w-0 w-full space-y-5">
+    <div key={active} className="section-enter flex-1 min-w-0 w-full space-y-5">
       {context && <p className="context-line">{context}</p>}
       {children}
     </div>

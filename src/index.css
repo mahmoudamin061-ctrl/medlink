@@ -25,7 +25,8 @@
   --backdrop: rgba(10, 28, 56, .55);
   --radius: 14px;
   --radius-s: 10px;
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font: "Inter", "Cairo", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-ar: "Cairo", "Inter", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
 }
 html, body { overflow-x: clip; }
 body { background: var(--paper); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
@@ -385,7 +386,9 @@ body { font-size: 16px; line-height: 1.55; }
 .shell-main tbody tr:nth-child(even) { background: var(--mist-2); }
 .shell-main tbody tr:hover { background: var(--mist); }
 @keyframes rise-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.shell-main > * { animation: rise-in .35s ease both; }
+/* Animate on section change only (keyed by active section), so realtime
+   data refreshes inside a section do not replay the entrance. */
+.section-enter { animation: rise-in .35s ease both; }
 .toast-item { animation: rise-in .25s ease both; }
 .loading-screen { min-height: 100dvh; display: grid; place-items: center; background: var(--navy); color: var(--paper); }
 .loading-inner { display: grid; gap: 1rem; justify-items: center; text-align: center; padding: 2rem; }
@@ -394,7 +397,7 @@ body { font-size: 16px; line-height: 1.55; }
   background: var(--green-bright); animation: loading-slide 1.1s ease-in-out infinite alternate; }
 @keyframes loading-slide { from { transform: translateX(-30%); } to { transform: translateX(150%); } }
 @media (prefers-reduced-motion: reduce) {
-  .shell-main > *, .toast-item, .loading-bar span { animation: none; }
+  .section-enter, .toast-item, .loading-bar span { animation: none; }
   .btn, .btn-ghost, .bar-fill, .journey-step { transition: none; }
   .btn:hover:not(:disabled), .btn-ghost:hover:not(:disabled), .journey-step:hover { transform: none; }
 }
@@ -461,3 +464,26 @@ body { font-size: 16px; line-height: 1.55; }
   .journey-close { font-size: .95rem; }
   .login-form-wrap { padding-block: 1.25rem; }
 }
+
+/* Quick-win batch 2026-12-13: offline banner, form errors, Arabic font,
+   mobile login form-first with collapsible journey. Desktop unchanged. */
+[dir='rtl'] { font-family: var(--font-ar); }
+.offline-banner { position: fixed; inset-inline: 0; top: 0; z-index: 60;
+  background: var(--danger); color: var(--paper); text-align: center;
+  font-size: .875rem; font-weight: 600; line-height: 1.4;
+  padding: .55rem 1rem calc(.55rem + env(safe-area-inset-top, 0px)); }
+.form-error { font-size: .875rem; font-weight: 600; color: var(--danger);
+  border: 1px solid var(--danger); border-radius: var(--radius-s);
+  background: var(--mist-2); padding: .6rem .8rem; }
+.journey-toggle { justify-self: start; background: transparent; color: var(--paper);
+  border-color: var(--navy-line); min-height: 44px; }
+.journey-toggle:hover { background: var(--navy-2); border-color: var(--sky-bright); }
+@media (min-width: 1024px) {
+  /* Wrapper is transparent to the desktop grid: one-screen fit unchanged. */
+  .journey-more { display: contents; }
+}
+@media (max-width: 1023px) {
+  .journey-more { display: none; }
+  .journey-more.open { display: grid; gap: .7rem; }
+}
+@media (min-width: 1024px) { .journey-toggle { display: none; } }

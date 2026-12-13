@@ -105,6 +105,11 @@ export function TrendChart({ title, points, unit, band }: {
   return <div>
     <p className="trend-latest">Latest: <b>{latest.value}{unit}</b>
       <span> on {fmtDate(latest.at)}{band ? `, ${band.label.toLowerCase()}` : ''}</span></p>
+    <p className="chart-legend" aria-hidden="true">
+      <span className="legend-line" /> Result line
+      {band && <><span className="legend-band" /> {band.label}</>}
+      <span className="legend-dot" /> Latest result
+    </p>
     <svg className="trend-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={summary}>
       {band && <>
         <rect x={L} y={y(Math.min(band.high, hi))} width={W - L - R}

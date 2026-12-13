@@ -341,7 +341,7 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
           <label className="block text-sm font-medium">Password
             <input className="input mt-1" {...errProps} type="password" autoComplete="current-password" placeholder="Password"
               value={password} onChange={e => setPassword(e.target.value)} /></label>
-          <button className="btn w-full" type="submit" disabled={!supabaseConfigured || busy}>
+          <button className="btn w-full" type="submit" aria-busy={busy} disabled={!supabaseConfigured || busy}>
             {!supabaseConfigured ? 'Live login is not configured' : busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
         <button type="button" className="btn-ghost w-full"
@@ -376,9 +376,11 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
               value={email} onChange={e => setEmail(e.target.value)} /></label>
           <label className="block text-sm font-medium">Password
             <input className="input mt-1" {...errProps} type="password" autoComplete="new-password"
-              placeholder="At least 8 characters"
-              value={password} onChange={e => setPassword(e.target.value)} /></label>
-          <button className="btn w-full" type="submit" disabled={busy}>
+              placeholder="At least 8 characters" aria-describedby="password-help"
+              value={password} onChange={e => setPassword(e.target.value)} />
+            <span id="password-help" className="block text-xs mt-1" style={{ color: 'var(--muted)' }}>
+              At least 8 characters. You will use it to sign in.</span></label>
+          <button className="btn w-full" type="submit" aria-busy={busy} disabled={busy}>
             {busy ? 'Creating account…' : 'Sign up'}</button>
         </form>
         <button type="button" className="btn-ghost w-full"
@@ -400,22 +402,66 @@ function AddPatientButton({ say }: { say: (m: string) => void }) {
 }
 
 type SectionDef = { id: string; label: string; badge?: number };
-/** Section tabs: horizontal scroll row on mobile, sidebar column on md+. */
+/** Small inline SVG section icons (no icon dependency, no emoji). Decorative:
+    the text label carries the meaning, so icons are aria-hidden. */
+const SECTION_ICONS: Record<string, string> = {
+  patients: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-5 9c.8-3 2.8-4.5 5-4.5S12.2 17 13 20',
+  record: 'M5 3h14v18H5z M9 8h6M9 12h6M9 16h4',
+  results: 'M4 20V10M10 20V4M16 20v-8M22 20H2',
+  visit: 'M12 5v14M5 12h14',
+  inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14v14H5z',
+  pending: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2',
+  delivered: 'M4 12.5 9.5 18 20 6.5',
+  prescriptions: 'M7 3h10v18H7z M10 8h4M10 12h4',
+  doctors: 'M12 21s-7-4.6-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6C19 16.4 12 21 12 21Z',
+  emergency: 'M12 3v18M3 12h18',
+  sharing: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h3v3h-3zM18 18h2v2h-2z',
+  overview: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  approvals: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4',
+  users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM3 20c.7-3 3-4.5 6-4.5s5.3 1.5 6 4.5M16 5a3.5 3.5 0 0 1 0 7M18 15.7c1.6.7 2.6 2 3 4.3',
+  places: 'M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M2 21h20M9 7h2m-2 4h2m-2 4h2',
+  corrections: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+  activity: 'M3 12h4l2.5-6 4 12L16 12h5',
+};
+function SectionIcon({ id }: { id: string }) {
+  const d = SECTION_ICONS[id];
+  if (!d) return null;
+  return <svg className="section-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path d={d} fill="none" stroke="currentColor" strokeWidth="1.8"
+      strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
+/** Section tabs: bottom nav on mobile (max 5, rest under More), rail on md+. */
 function SectionLayout({ label, sections, active, onSelect, context, children }: {
   label: string; sections: SectionDef[]; active: string;
   onSelect: (id: string) => void; context?: React.ReactNode; children: React.ReactNode;
 }) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const overflow = sections.length > 5;
+  const primary = overflow ? sections.slice(0, 4) : sections;
+  const rest = overflow ? sections.slice(4) : [];
+  const activeInRest = rest.some(sec => sec.id === active);
+  const item = (sec: SectionDef) => {
+    const selected = sec.id === active;
+    return <button key={sec.id} type="button"
+      onClick={() => { onSelect(sec.id); setMoreOpen(false); }}
+      aria-current={selected ? 'page' : undefined}>
+      <SectionIcon id={sec.id} />
+      <span>{sec.label}</span>
+      {sec.badge !== undefined && <span className="badge">{sec.badge}</span>}
+    </button>;
+  };
   return <div className="flex flex-col md:flex-row gap-5 items-start">
     <nav aria-label={label} className="section-nav on-navy w-full md:w-56 shrink-0 md:sticky md:top-24">
       <span className="nav-group-label">{label}</span>
-      {sections.map(sec => {
-        const selected = sec.id === active;
-        return <button key={sec.id} type="button" onClick={() => onSelect(sec.id)}
-          aria-current={selected ? 'page' : undefined}>
-          <span>{sec.label}</span>
-          {sec.badge !== undefined && <span className="badge">{sec.badge}</span>}
-        </button>;
-      })}
+      <span className="nav-desktop">{sections.map(item)}</span>
+      <span className="nav-mobile">{primary.map(item)}
+        {overflow && <button type="button" aria-expanded={moreOpen}
+          aria-current={activeInRest ? 'page' : undefined}
+          onClick={() => setMoreOpen(o => !o)}>
+          <SectionIcon id="activity" /><span>More</span></button>}
+      </span>
+      {overflow && moreOpen && <span className="nav-more" role="group" aria-label="More sections">
+        {rest.map(item)}</span>}
     </nav>
     <div key={active} className="section-enter flex-1 min-w-0 w-full space-y-5">
       {context && <p className="context-line">{context}</p>}
@@ -599,9 +645,9 @@ function Doctor({ s, setS, say }: { s: State; setS: (f: (p: State) => State) => 
           {s.meds.map((m, i) => <p key={i} className="text-sm">{m.name} {m.dose}, {m.frequency}
             <button className="ml-2 text-sky2-300" onClick={() => setS(p => ({ ...p, meds: p.meds.filter((_, j) => j !== i) }))}>remove</button></p>)}
           <div className="flex flex-wrap gap-2 mt-2">
-            <input className="input" placeholder="Medicine" value={newMed.name} onChange={e => setNewMed({ ...newMed, name: e.target.value })} />
-            <input className="input" placeholder="Dose" value={newMed.dose} onChange={e => setNewMed({ ...newMed, dose: e.target.value })} />
-            <input className="input" placeholder="Frequency" value={newMed.frequency} onChange={e => setNewMed({ ...newMed, frequency: e.target.value })} />
+            <input className="input" aria-label="New medicine name" placeholder="Medicine" value={newMed.name} onChange={e => setNewMed({ ...newMed, name: e.target.value })} />
+            <input className="input" aria-label="New medicine dose" placeholder="Dose" value={newMed.dose} onChange={e => setNewMed({ ...newMed, dose: e.target.value })} />
+            <input className="input" aria-label="New medicine frequency" placeholder="Frequency" value={newMed.frequency} onChange={e => setNewMed({ ...newMed, frequency: e.target.value })} />
             <button className="btn-ghost" onClick={() => newMed.name && setS(p => ({ ...p, meds: [...p.meds, newMed] }))}>Add medicine</button></div></div>
         <div>
           <span className="text-sm font-medium">Lab request, quick pick</span>
@@ -836,7 +882,7 @@ function Patient({ s, setS, say }: { s: State; setS: (f: (p: State) => State) =>
       <div className="flex gap-2">{[1, 24, 168].map(h =>
         <button key={h} className={hours === h ? 'btn' : 'btn-ghost'} onClick={() => setHours(h)}>{h === 168 ? '7 days' : `${h}h`}</button>)}</div>
       <button className="btn" onClick={makeShare}>Create QR share</button>
-      {qr && s.share && <div className="space-y-2"><img src={qr} alt="Share QR code" className="rounded-xl w-44" />
+      {qr && s.share && <div className="space-y-2"><img src={qr} alt="Share QR code" width={176} height={176} className="rounded-xl w-44 h-44" />
         <p className="text-sm break-all">{location.origin}/share/{s.share.token}</p>
         <p className="text-xs text-baby">Expires {new Date(s.share.expiresAt).toLocaleString()}</p>
         <button className="btn-ghost" onClick={() => setS(p => ({ ...p, accessLog: [...p.accessLog, `Viewed via share, ${new Date().toLocaleTimeString()}`] }))}>
@@ -1227,9 +1273,9 @@ function LiveDoctor({ profile, say }: { profile: Profile; say: (m: string) => vo
           <p className="text-xs mt-1 text-baby">Draft autosaves on this device until you sign.
             Check every medicine name and dose before signing.</p>
           <div className="flex flex-wrap gap-2 mt-2">
-            <input className="input" placeholder="Medicine" value={newMed.name} onChange={e => setNewMed({ ...newMed, name: e.target.value })} />
-            <input className="input" placeholder="Dose" value={newMed.dose} onChange={e => setNewMed({ ...newMed, dose: e.target.value })} />
-            <input className="input" placeholder="Frequency" value={newMed.frequency} onChange={e => setNewMed({ ...newMed, frequency: e.target.value })} />
+            <input className="input" aria-label="New medicine name" placeholder="Medicine" value={newMed.name} onChange={e => setNewMed({ ...newMed, name: e.target.value })} />
+            <input className="input" aria-label="New medicine dose" placeholder="Dose" value={newMed.dose} onChange={e => setNewMed({ ...newMed, dose: e.target.value })} />
+            <input className="input" aria-label="New medicine frequency" placeholder="Frequency" value={newMed.frequency} onChange={e => setNewMed({ ...newMed, frequency: e.target.value })} />
             <button className="btn-ghost" onClick={() => newMed.name && setMeds([...meds, newMed])}>Add medicine</button></div></div>
         <div>
           <span className="text-sm font-medium">Lab request, quick pick</span>
@@ -1882,7 +1928,7 @@ function LivePatient({ profile, say }: { profile: Profile; say: (m: string) => v
       {qr && share && <div className="space-y-2" role="status">
         <p className="text-sm rounded-xl px-3 py-2 bg-navy-700 ring-1 ring-emerald-300/50">
           ✓ Share created. Anyone with this QR/link can view until it expires; every view is logged below.</p>
-        <img src={qr} alt="Share QR code" className="rounded-xl w-44" />
+        <img src={qr} alt="Share QR code" width={176} height={176} className="rounded-xl w-44 h-44" />
         <p className="text-sm break-all">{location.origin}/share/{share.token}</p>
         <p className="text-xs text-baby">Expires {when(share.expires_at)}</p>
         <div className="flex flex-wrap gap-2">

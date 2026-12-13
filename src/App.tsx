@@ -12,7 +12,7 @@ import {
   IssuedBy, PrescriptionSheet, PATIENT_STRINGS, type PatientLang,
   type SearchItem, type Notice,
 } from './components/extras';
-import { DEMO_ACCOUNTS, READY_TRANSCRIPT, READY_DRAFT, type Role } from './lib/demo';
+import { READY_TRANSCRIPT, READY_DRAFT, type Role } from './lib/demo';
 import { supabase, supabaseConfigured, signIn } from './lib/supabase';
 import { canSendToLab, signVisit, sendLabRequest } from './lib/rules.js';
 import {
@@ -104,12 +104,19 @@ export default function App() {
     if (profile && supabase) { await supabase.auth.signOut(); setProfile(null); }
   };
 
-  if (checking) return <div className="min-h-dvh grid place-items-center" role="status" aria-label="Loading MedLink"><Logo size={44} /></div>;
+  if (checking) return (
+    <div className="loading-screen on-navy" role="status" aria-label="Loading MedLink">
+      <div className="loading-inner">
+        <Logo size={52} />
+        <p>Loading your connected record…</p>
+        <div className="loading-bar" aria-hidden="true"><span /></div>
+      </div>
+    </div>);
   if (!role && !profile && profileError) return (
     <div className="min-h-dvh grid place-items-center p-5"><div className="card max-w-md w-full space-y-3">
       <Logo size={44} /><h1 className="text-xl font-bold">Signed in, but your profile could not load</h1>
       <p className="text-sm" style={{ color: 'var(--danger)' }}>{profileError}</p>
-      <p className="text-sm" style={{ color: 'var(--muted)' }}>This usually means the account has no MedLink profile yet, or the connection dropped. Try again, or sign out and use a demo account.</p>
+      <p className="text-sm" style={{ color: 'var(--muted)' }}>This usually means the account has no MedLink profile yet, or the connection dropped. Try again, or sign out and sign in with another account.</p>
       <div className="flex gap-2">
         <button className="btn" onClick={() => window.location.reload()}>Try again</button>
         <button className="btn-ghost" onClick={signOut}>Sign out</button>
@@ -319,7 +326,7 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
             <input className="input mt-1" type="password" autoComplete="current-password" placeholder="Password"
               value={password} onChange={e => setPassword(e.target.value)} /></label>
           <button className="btn w-full" type="submit" disabled={!supabaseConfigured || busy}>
-            {!supabaseConfigured ? 'Live login not configured, use a demo account' : busy ? 'Signing in…' : 'Sign in'}</button>
+            {!supabaseConfigured ? 'Live login is not configured' : busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
         <button type="button" className="btn-ghost w-full"
           onClick={() => { setMode('signup'); setNotice(''); }}>
@@ -356,17 +363,18 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
               placeholder="At least 8 characters"
               value={password} onChange={e => setPassword(e.target.value)} /></label>
           <button className="btn w-full" type="submit" disabled={busy}>
-            {busy ? 'Creating account…' : supabaseConfigured ? 'Sign up' : 'Sign up (demo)'}</button>
+            {busy ? 'Creating account…' : 'Sign up'}</button>
         </form>
         <button type="button" className="btn-ghost w-full"
           onClick={() => { setMode('signin'); setNotice(''); }}>
           Already have an account? Sign in</button>
         </>}
-        <div className="pt-4 space-y-2" style={{ borderTop: '1px solid var(--line)' }}>
-          <p className="text-sm" style={{ color: 'var(--muted)' }}>Demo mode (sample data, works offline):</p>
-          {DEMO_ACCOUNTS.map(a => <button key={a.role} className="btn-ghost w-full justify-between text-left" onClick={() => onPick(a.role)}>
-            <span>{a.label}</span><span className="text-xs" style={{ color: 'var(--muted)' }}>{a.email}</span></button>)}
-        </div>
+        <ul className="grid grid-cols-3 gap-2 pt-4 text-center text-xs font-semibold"
+          style={{ borderTop: '1px solid var(--line)', color: 'var(--navy)' }}>
+          <li className="rounded-xl px-2 py-3" style={{ background: 'var(--mist)' }}>Signed visits only</li>
+          <li className="rounded-xl px-2 py-3" style={{ background: 'var(--mist)' }}>Results from the lab</li>
+          <li className="rounded-xl px-2 py-3" style={{ background: 'var(--mist)' }}>You control sharing</li>
+        </ul>
         {toast && <p className="text-sm font-medium" role="status">{toast}</p>}
       </div>
     </div>

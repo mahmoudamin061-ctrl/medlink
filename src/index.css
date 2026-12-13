@@ -293,7 +293,8 @@ textarea.input { min-height: auto; }
   .rx-sign-box.is-stamp { max-width: 12rem; }
 }
 
-/* Login journey panel: visual brief instead of a single photo. */
+/* Login journey panel: diagram brief instead of photos. One SVG per step,
+   same stroke and tokens so the four read as a single set. */
 .journey-panel { background: var(--navy); color: var(--paper); padding: 1.5rem;
   display: grid; gap: 1.1rem; align-content: start; }
 .journey-head { display: flex; gap: 1rem; align-items: flex-start; }
@@ -302,14 +303,27 @@ textarea.input { min-height: auto; }
 .journey-head p { color: var(--baby); font-size: .92rem; margin-top: .35rem; max-width: 34rem; }
 .journey-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem; }
 .journey-step { position: relative; display: grid; align-items: center;
-  grid-template-columns: 2rem minmax(0, 9.5rem) minmax(0, 1fr); gap: 1rem;
+  grid-template-columns: 2rem minmax(0, 14.5rem) minmax(0, 1fr); gap: 1rem;
   background: var(--paper); color: var(--ink); border-radius: var(--radius);
-  padding: .7rem .9rem .7rem .7rem; }
-.journey-step img { width: 100%; height: 5.6rem; object-fit: cover; display: block;
-  border-radius: var(--radius-s); }
-.journey-step img.journey-qr { object-fit: contain; background: var(--paper); }
-.journey-qr-fallback { display: grid; place-items: center; height: 5.6rem; font-weight: 800;
-  color: var(--navy); background: var(--mist); border-radius: var(--radius-s); }
+  padding: .7rem .9rem .7rem .7rem; transition: transform .15s ease; }
+.journey-step:hover { transform: translateY(-2px); }
+.journey-diagram { width: 100%; height: auto; display: block; border-radius: var(--radius-s); }
+.journey-diagram text { font-family: var(--font); }
+.jd-paper { fill: var(--paper); } .jd-navy { fill: var(--navy); }
+.jd-sky { fill: var(--sky); } .jd-baby { fill: var(--baby); }
+.jd-green { fill: var(--green); } .jd-mist { fill: var(--mist); }
+.jd-mist-2 { fill: var(--mist-2); }
+.jd-baby-soft { fill: var(--baby); opacity: .35; }
+.jd-sky-soft { fill: var(--sky); opacity: .28; }
+.jd-green-soft { fill: var(--green); opacity: .22; }
+.jd-stroke-navy { stroke: var(--navy); } .jd-stroke-sky { stroke: var(--sky); }
+.jd-stroke-green { stroke: var(--green); } .jd-stroke-line { stroke: var(--line); }
+.jd-stroke-paper { stroke: var(--paper); } .jd-stroke-baby { stroke: var(--baby); }
+.jd-stroke-danger { stroke: var(--danger); }
+.jd-ink { fill: var(--ink); } .jd-white { fill: var(--paper); }
+.jd-navy-text { fill: var(--navy); } .jd-muted-text { fill: var(--muted); }
+.jd-baby-text { fill: var(--baby); } .jd-green-text { fill: var(--green); }
+.jd-sky-text { fill: var(--sky); } .jd-danger-text { fill: var(--danger); }
 .journey-num { width: 2rem; height: 2rem; border-radius: 999px; display: grid; place-items: center;
   background: var(--green); color: var(--paper); font-weight: 800; justify-self: center; }
 .journey-step h3 { font-size: 1rem; color: var(--navy); }
@@ -323,7 +337,7 @@ textarea.input { min-height: auto; }
 @media (max-width: 640px) {
   .journey-panel { padding: 1.1rem; }
   .journey-step { grid-template-columns: 2rem minmax(0, 1fr); }
-  .journey-step img, .journey-qr-fallback { grid-column: 2; height: 7rem; }
+  .journey-diagram { grid-column: 2; }
   .journey-step > div { grid-column: 2; }
   .journey-arrow { left: 1.1rem; }
 }
@@ -355,7 +369,7 @@ body { font-size: 16px; line-height: 1.55; }
 .input:focus { background: var(--paper); }
 .app-header { box-shadow: var(--shadow-header); }
 .section-nav { box-shadow: var(--shadow-card); }
-.role-band img, .journey-step img { filter: saturate(1.05); }
+.role-band img { filter: saturate(1.05); }
 .role-band .band-text { font-size: 1rem; }
 .journey-step { box-shadow: var(--shadow-lift); }
 .journey-num { box-shadow: var(--shadow-num); }
@@ -381,8 +395,8 @@ body { font-size: 16px; line-height: 1.55; }
 @keyframes loading-slide { from { transform: translateX(-30%); } to { transform: translateX(150%); } }
 @media (prefers-reduced-motion: reduce) {
   .shell-main > *, .toast-item, .loading-bar span { animation: none; }
-  .btn, .btn-ghost, .bar-fill { transition: none; }
-  .btn:hover:not(:disabled), .btn-ghost:hover:not(:disabled) { transform: none; }
+  .btn, .btn-ghost, .bar-fill, .journey-step { transition: none; }
+  .btn:hover:not(:disabled), .btn-ghost:hover:not(:disabled), .journey-step:hover { transform: none; }
 }
 @media (max-width: 640px) {
   .card { padding: 1.05rem; }

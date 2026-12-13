@@ -5,7 +5,8 @@ import {
   ChartCard, StatStrip, BarChart, TrendChart, TimelineDiagram,
   referenceBand, ageLabel, type TimelineEvent,
 } from './components/charts';
-import { loginConsult, clinicReception, labTechnician, patientPhone } from './photos';
+import { clinicReception, labTechnician, patientPhone } from './photos';
+import { SignDiagram, LabDiagram, RecordDiagram, ShareDiagram } from './components/journey';
 import {
   LAB_CATALOG, catalogFor, FlagChip, Skeleton, SearchPalette, Notifications,
   ConfirmDialog, PrintSheet, printSheet, downloadCsv, turnaroundLabel, deltaLabel,
@@ -181,8 +182,7 @@ export default function App() {
           <p>Concept prototype with sample data. No diagnosis or drug recommendations: the AI drafts,
             the doctor edits and signs. Audio is deleted in the proposed design after transcription.
             Goal: fewer repeated tests.</p>
-          <p className="mt-1">Photographs: <a className="underline" href="https://www.pexels.com/photo/woman-in-white-suit-with-stethoscope-talking-to-a-person-7579823/">cottonbro studio</a>,{' '}
-            <a className="underline" href="https://www.pexels.com/photo/a-receptionist-and-a-practitioner-at-the-reception-4269274/">Cedric Fauntleroy</a>,{' '}
+          <p className="mt-1">Photographs: <a className="underline" href="https://www.pexels.com/photo/a-receptionist-and-a-practitioner-at-the-reception-4269274/">Cedric Fauntleroy</a>,{' '}
             <a className="underline" href="https://www.pexels.com/photo/woman-wearing-a-white-lab-coat-looking-through-a-microscope-8770727/">Gustavo Fring</a>,{' '}
             <a className="underline" href="https://www.pexels.com/photo/healthy-person-woman-hand-6823504/">Artem Podrez</a> (Pexels).</p>
         </footer>
@@ -249,20 +249,16 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
     finally { setBusy(false); }
   };
   const journey = [
-    { n: 1, img: loginConsult, w: 1400, h: 933,
-      alt: 'Doctor consulting a patient in a clinic office',
+    { n: 1, diagram: <SignDiagram />,
       title: 'Doctor signs the visit',
       line: 'With your consent, the visit is recorded, AI drafts the note and prescription, the doctor edits and signs.' },
-    { n: 2, img: labTechnician, w: 1400, h: 933,
-      alt: 'Lab technician examining a sample under a microscope',
+    { n: 2, diagram: <LabDiagram />,
       title: 'Lab delivers the result',
       line: 'The signed lab request reaches the lab live. The result is issued by the lab, with its upload time.' },
-    { n: 3, img: patientPhone, w: 1400, h: 788,
-      alt: 'Patient checking health readings on a phone',
+    { n: 3, diagram: <RecordDiagram />,
       title: 'It lands in your record',
       line: 'Visits, prescriptions and results in one timeline you own, with trends and reference ranges.' },
-    { n: 4, img: journeyQr, w: 240, h: 240,
-      alt: 'QR code for sharing a record with expiry',
+    { n: 4, diagram: <ShareDiagram qr={journeyQr} />,
       title: 'You share by QR',
       line: 'Share with any doctor by QR, with an expiry you choose. Every view is logged, revoke any time.' },
   ];
@@ -279,12 +275,7 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
       <ol className="journey-steps">
         {journey.map(step => <li key={step.n} className="journey-step">
           <span className="journey-num" aria-hidden="true">{step.n}</span>
-          {step.img
-            ? <img src={step.img} width={step.w} height={step.h} alt={step.alt}
-                loading={step.n === 1 ? 'eager' : 'lazy'}
-                fetchPriority={step.n === 1 ? 'high' : 'auto'}
-                className={step.n === 4 ? 'journey-qr' : undefined} />
-            : <span className="journey-qr-fallback" aria-label={step.alt}>QR</span>}
+          {step.diagram}
           <div>
             <h3>{step.title}</h3>
             <p>{step.line}</p>
@@ -299,11 +290,7 @@ function Login({ onPick, say, toast }: { onPick: (r: Role) => void; say: (m: str
       <p className="journey-close">
         Nothing is sent unsigned. The patient owns the record and controls sharing.
       </p>
-      <p className="journey-credits">
-        Photos: <a className="underline" href="https://www.pexels.com/photo/woman-in-white-suit-with-stethoscope-talking-to-a-person-7579823/">cottonbro studio</a>,{' '}
-        <a className="underline" href="https://www.pexels.com/photo/woman-wearing-a-white-lab-coat-looking-through-a-microscope-8770727/">Gustavo Fring</a>,{' '}
-        <a className="underline" href="https://www.pexels.com/photo/healthy-person-woman-hand-6823504/">Artem Podrez</a> (Pexels).
-        Sample data only.</p>
+      <p className="journey-credits">Sample data only.</p>
     </section>
     <div className="grid place-items-center px-5 py-10">
       <div className="w-full max-w-md space-y-5">
